@@ -75,3 +75,102 @@ struct GeometryTests {
         #expect(Geometry.imagePoint(CGPoint(x: 0, y: 500), in: displayed, imageSize: size) == CGPoint(x: 0, y: 400))
     }
 }
+
+struct StageLayoutTests {
+    let screen = CGSize(width: 1470, height: 956)
+    let dock = CGSize(width: 600, height: 150)
+
+    func layout(_ size: CGSize, at source: CGPoint?) -> StageLayout {
+        Geometry.stageLayout(imageSize: size, source: source, dockSize: dock, screen: screen, topInset: 33)
+    }
+
+    @Test func keepsImageInPlaceWithDockBelow() {
+        let result = layout(CGSize(width: 400, height: 240), at: CGPoint(x: 500, y: 100))
+        #expect(result.image == CGRect(x: 500, y: 100, width: 400, height: 240))
+        #expect(result.dock == CGRect(x: 400, y: 352, width: 600, height: 150))
+    }
+
+    @Test func dockStaysInsideScreenHorizontally() {
+        #expect(layout(CGSize(width: 100, height: 100), at: CGPoint(x: 0, y: 100)).dock.minX == 16)
+        #expect(layout(CGSize(width: 100, height: 100), at: CGPoint(x: 1370, y: 100)).dock.maxX == 1454)
+    }
+
+    @Test func putsDockAboveWhenNoRoomBelow() {
+        let result = layout(CGSize(width: 400, height: 200), at: CGPoint(x: 500, y: 700))
+        #expect(result.image.origin == CGPoint(x: 500, y: 700))
+        #expect(result.dock.minY == 538)
+    }
+
+    @Test func movesImageUpOnlyWhenDockFitsNeitherSide() {
+        let result = layout(CGSize(width: 400, height: 700), at: CGPoint(x: 500, y: 150))
+        #expect(result.image.origin == CGPoint(x: 500, y: 78))
+        #expect(result.dock.minY == 790)
+    }
+
+    @Test func scalesOversizedImageAboveDock() {
+        let result = layout(screen, at: .zero)
+        #expect(result.image.minY >= 49 && result.image.maxY + 12 <= result.dock.minY + 0.001)
+        #expect(result.dock.maxY <= 940.001)
+        #expect(abs(result.image.width / result.image.height - screen.width / screen.height) < 0.001)
+        #expect(abs(result.image.midX - 735) < 0.001)
+    }
+
+    @Test func clampsPartiallyOffscreenSource() {
+        let result = layout(CGSize(width: 400, height: 300), at: CGPoint(x: -100, y: 50))
+        #expect(result.image.origin == CGPoint(x: 0, y: 50))
+    }
+
+    @Test func centersWhenSourceUnknown() {
+        let result = layout(CGSize(width: 400, height: 200), at: nil)
+        #expect(result.image.origin == CGPoint(x: 535, y: 378))
+    }
+}
+
+struct AngleSnappingTests {
+    func angle(_ p: CGPoint, _ anchor: CGPoint) -> CGFloat {
+        atan2(p.y - anchor.y, p.x - anchor.x) * 180 / .pi
+    }
+
+    @Test(arguments: [(5.0, 0.0), (10.0, 15.0), (-52.0, -45.0), (88.0, 90.0), (-179.0, -180.0), (127.0, 120.0)])
+    func directionSnapsToFifteenDegreesKeepingLength(input: Double, expected: Double) {
+        let anchor = CGPoint(x: 40, y: 30)
+        let radians = input * .pi / 180
+        let point = CGPoint(x: anchor.x + 200 * cos(radians), y: anchor.y + 200 * sin(radians))
+        let snapped = Geometry.snapped(point, around: anchor)
+        #expect(abs(hypot(snapped.x - anchor.x, snapped.y - anchor.y) - 200) < 0.001)
+        // ±180° 是同一方向。
+        let difference = (angle(snapped, anchor) - expected).truncatingRemainder(dividingBy: 360)
+        #expect(min(abs(difference), 360 - abs(difference)) < 0.001)
+    }
+
+    @Test func samePointStaysPut() {
+        let point = CGPoint(x: 3, y: 4)
+        #expect(Geometry.snapped(point, around: point) == point)
+    }
+}
+
+struct SidePanelTests {
+    let screen = CGSize(width: 1470, height: 956)
+    let size = CGSize(width: 220, height: 360)
+
+    func place(_ obstacles: [CGRect]) -> (frame: CGRect, isClear: Bool) {
+        Geometry.sidePanel(size: size, avoiding: obstacles, screen: screen, topInset: 33)
+    }
+
+    @Test func prefersTopRightCorner() {
+        let result = place([CGRect(x: 400, y: 300, width: 500, height: 200)])
+        #expect(result.frame == CGRect(x: 1470 - 16 - 220, y: 33 + 16, width: 220, height: 360))
+        #expect(result.isClear)
+    }
+
+    @Test func movesLeftWhenRightIsCovered() {
+        let result = place([CGRect(x: 690, y: 130, width: 760, height: 270)])
+        #expect(result.frame.origin == CGPoint(x: 16, y: 49) && result.isClear)
+    }
+
+    @Test func reportsWhenNeitherSideIsFree() {
+        let result = place([CGRect(x: 0, y: 40, width: 1470, height: 800)])
+        #expect(result.frame.origin == CGPoint(x: 1234, y: 49) && !result.isClear)
+    }
+}
+

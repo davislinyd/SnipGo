@@ -1,5 +1,5 @@
 #!/bin/sh
-# 黑箱回歸測試：會控制滑鼠鍵盤約 3 分鐘。終端機需要輔助使用與螢幕錄製權限。
+# 黑箱回歸測試：會控制滑鼠鍵盤約 6 分鐘。終端機需要輔助使用與螢幕錄製權限。
 # 用法：run.sh [項目…]，例如 run.sh window ocr；項目名稱見 main.swift 的 tests。
 # 資源用量另行指定：run.sh idle memory idle-after（約 7 分鐘）。CONFIG=Release 測 Release 建置。
 # run.sh heap 檢查物件是否釋放（僅 Debug 建置）；run.sh gallery 擷取各畫面供目視檢查。

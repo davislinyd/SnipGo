@@ -115,10 +115,19 @@ let cmdShift: CGEventFlags = [.maskCommand, .maskShift]
 func selectionKey() { key(19, cmdShift) }
 func fullScreenKey() { key(18, cmdShift) }
 func escape() { key(53) }
-func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left) {
+func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left, flags: CGEventFlags = []) {
     let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button)!
-    e.flags = []
+    e.flags = flags
     e.post(tap: .cghidEventTap)
+}
+func dragPointer(_ from: CGPoint, _ to: CGPoint, flags: CGEventFlags = []) {
+    mouse(.mouseMoved, from); pause(60); mouse(.leftMouseDown, from, flags: flags); pause(60)
+    for i in 1...8 {
+        let t = CGFloat(i) / 8
+        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), flags: flags)
+        pause(16)
+    }
+    mouse(.leftMouseUp, to, flags: flags); pause(150)
 }
 let parking = CGPoint(x: 80, y: H - 80)
 func park() { mouse(.mouseMoved, parking); pause(80) }
@@ -359,9 +368,27 @@ func testOverlay() {
     check("每個螢幕都有 overlay 且主螢幕完整覆蓋", frames.count == NSScreen.screens.count && frames.contains(CGRect(origin: .zero, size: screen.frame.size)), "\(frames)")
     pause(300)
     check("overlay 顯示時前景 App 不變", frontmostIsMe())
+    // 只擷取測試視窗範圍供目視檢查。
+    let scene = CGRect(x: 200, y: 200, width: 600, height: 400)
+    mouse(.mouseMoved, CGPoint(x: 250, y: 250)); pause(500)
+    check("hover 視窗顯示尺寸", hasText("\(Int(600 * S)) × \(Int(400 * S))"))
+    screenshot(scene, "overlay-hover.png")
+    mouse(.mouseMoved, regionStart); pause(60); mouse(.leftMouseDown, regionStart); pause(40)
+    for i in 1...10 {
+        let t = CGFloat(i) / 10
+        mouse(.leftMouseDragged, CGPoint(x: regionStart.x + 200 * t, y: regionStart.y + 120 * t)); pause(12)
+    }
+    pause(400)
+    check("拖曳顯示尺寸", hasText("\(Int(200 * S)) × \(Int(120 * S))"))
+    screenshot(scene, "overlay-drag.png")
+    // 取消後才放開滑鼠，避免截圖。
+    escape(); _ = waitFor(2000) { !overlayUp }
+    mouse(.leftMouseUp, regionEnd); pause(200)
+    guard openOverlay() != nil else { check("重新開啟 overlay", false); return }
+    pause(300)
     selectionKey(); pause(500)
     fullScreenKey(); pause(700)
-    check("框選中重按快捷鍵忽略", windowRects(pid: snipPID, layer: 1000).count == 1 && changeCount() == count)
+    check("框選中重按快捷鍵忽略", windowRects(pid: snipPID, layer: 1000).count == NSScreen.screens.count && changeCount() == count)
     escape()
     check("Esc 取消", waitFor(1500) { !overlayUp } != nil)
     pause(300)
@@ -614,7 +641,7 @@ final class TextView: NSView {
         }
     }
 }
-let textFrame = CGRect(x: 680, y: 60, width: 780, height: 560)
+let textFrame = CGRect(x: 680, y: 120, width: 780, height: 560)
 let textWindow = KeyWindow(contentRect: appKit(textFrame), styleMask: [.borderless], backing: .buffered, defer: false)
 let ocrView = TextView(frame: NSRect(origin: .zero, size: textFrame.size))
 textWindow.contentView = ocrView
@@ -652,7 +679,7 @@ func editDistance(_ a: [Character], _ b: [Character]) -> Int {
     }
     return row.last!
 }
-let textStart = CGPoint(x: 690, y: 70), textEnd = CGPoint(x: 1450, y: 340)
+let textStart = CGPoint(x: 690, y: 130), textEnd = CGPoint(x: 1450, y: 400)
 
 /// 按 OCR 並等待剪貼簿出現文字。
 func recognize() -> (text: String, ms: Int)? {
@@ -700,7 +727,7 @@ func testOCRAccuracy() {
 func testOCRBehaviour() {
     requireFront()
     // 空白區域
-    if captureRegion(CGPoint(x: 950, y: 150), CGPoint(x: 1150, y: 260)) != nil, dialRect != nil {
+    if captureRegion(CGPoint(x: 950, y: 210), CGPoint(x: 1150, y: 320)) != nil, dialRect != nil {
         let count = changeCount()
         press("OCR")
         check("空白影像顯示「找不到文字」", waitFor(20000) { hasText("找不到文字") } != nil)
@@ -709,7 +736,7 @@ func testOCRBehaviour() {
     } else { check("空白影像", false) }
 
     let many = (1...20).map { "第 \($0) 行：螢幕截圖文字辨識壓力測試 line \($0) of twenty, SnipGo" }
-    let large = CGPoint(x: 1450, y: 610)
+    let large = CGPoint(x: 1450, y: 670)
 
     // 辨識中改按其他按鈕：舊結果丟棄。
     show(stacked(many, spacing: 26), size: 15)
@@ -744,12 +771,13 @@ func testOCRBehaviour() {
 
 // MARK: - 標註
 
-var editorRect: CGRect? { windowRects(pid: snipPID, layer: 0).first }
+/// 原地標註舞台（status bar 層級；以寬度排除選單列圖示）。
+var editorRect: CGRect? { windowRects(pid: snipPID, layer: 25).first { $0.width > 600 } }
 func frontmostIsSnip() -> Bool { onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier == snipPID } }
 /// 只在標註視窗在前景時送事件。
 func requireEditor() {
     if editorRect == nil || !frontmostIsSnip() {
-        check("標註視窗在前景", false, "中止"); finish()
+        check("標註畫面在前景", false, "中止"); finish()
     }
 }
 func canvasFrame() -> CGRect? { elementFrame("標註畫布") }
@@ -768,15 +796,10 @@ struct Canvas {
     func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
         CGPoint(x: frame.minX + x / pixels.width * frame.width, y: frame.minY + y / pixels.height * frame.height)
     }
-    func stroke(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat)) {
+    func stroke(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), flags: CGEventFlags = []) {
         requireEditor()
         let from = point(a.0, a.1), to = point(b.0, b.1)
-        mouse(.mouseMoved, from); pause(60); mouse(.leftMouseDown, from); pause(60)
-        for i in 1...8 {
-            let t = CGFloat(i) / 8
-            mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)); pause(16)
-        }
-        mouse(.leftMouseUp, to); pause(150)
+        dragPointer(from, to, flags: flags)
     }
     func tapPixel(_ x: CGFloat, _ y: CGFloat) { requireEditor(); click(point(x, y)); pause(200) }
 }
@@ -821,16 +844,20 @@ func testAnnotate() {
     check("標註前原圖含黑白條紋", mosaicSamples(original.image).allSatisfy { $0 < 20 || $0 > 235 })
 
     let before = changeCount()
-    guard let canvas = openEditor(size) else { check("開啟標註視窗", false); return }
-    check("開啟標註視窗並取得焦點", true, "\(editorRect ?? .zero)")
+    guard let canvas = openEditor(size) else { check("開啟標註畫面", false); return }
+    check("舞台覆蓋整個螢幕", editorRect == CGRect(x: 0, y: 0, width: W, height: H), "\(editorRect ?? .zero)")
     check("開啟標註時面板關閉", dialRect == nil)
     check("畫布以螢幕原尺寸顯示", abs(canvas.frame.width - 760) <= 1 && abs(canvas.frame.height - 270) <= 1, "\(canvas.frame)")
-    check("工具列按鈕齊全", ["箭頭", "框線", "文字", "馬賽克", "紅色", "黃色", "綠色", "藍色", "復原", "重做", "複製"].allSatisfy { button($0) != nil })
+    check("畫布停在擷取原位", abs(canvas.frame.minX - textStart.x) <= 1 && abs(canvas.frame.minY - textStart.y) <= 1, "\(canvas.frame.origin)")
+    let names = ["選取", "箭頭", "直線", "框線", "螢光筆", "聚光燈", "編號章", "文字", "馬賽克", "紅色", "黃色", "綠色", "藍色",
+                 "實線", "虛線", "點線", "圖層", "復原", "重做", "放棄", "複製"]
+    let places = names.compactMap { button($0).flatMap(center) }
+    check("筆盒按鈕齊全且不蓋住畫布", places.count == names.count && places.allSatisfy { !canvas.frame.contains($0) }, "\(places.count)")
 
     tap("框線"); canvas.stroke((700, 60), (900, 200))
-    tap("藍色"); tap("箭頭"); canvas.stroke((1000, 250), (1300, 250))
+    tap("箭頭"); tap("藍色"); canvas.stroke((1000, 250), (1300, 250))
     tap("馬賽克"); canvas.stroke((40, 280), (640, 440))
-    tap("紅色"); tap("文字")
+    tap("文字"); tap("紅色")
     canvas.tapPixel(700, 320); paste("取消我"); shortcut(53)
     check("文字輸入中按 Esc 只取消文字", editorRect != nil)
     canvas.tapPixel(700, 320); paste("SnipGo標註")
@@ -841,21 +868,16 @@ func testAnnotate() {
     check("文字輸入中按 Return 只結束輸入", editorRect != nil && changeCount() == typed + 1)
     shortcut(6, .maskCommand)             // ⌘Z：移除文字
     shortcut(6, [.maskCommand, .maskShift]) // ⌘⇧Z：還原文字
-    tap("綠色"); tap("框線"); canvas.stroke((1100, 60), (1300, 150))
+    tap("框線"); tap("綠色"); canvas.stroke((1100, 420), (1300, 500))
     tap("復原")
     tap("框線"); canvas.stroke((1400, 400), (1402, 401)) // 小於拖曳門檻，不應新增
     tap("復原"); tap("重做")
     check("編輯中不更動剪貼簿", changeCount() == typed + 1 && pasteboardText() == "SnipGo標註" && changeCount() != before)
 
-    // 預覽畫面（標註視窗內容都是測試影像）。
-    let preview = outDir.appending(path: "editor.png")
-    if frontmostIsSnip(), let r = editorRect {
-        for (area, url) in [(r, preview), (canvas.frame, outDir.appending(path: "canvas.png"))] {
-            let shot = Process()
-            shot.executableURL = URL(filePath: "/usr/sbin/screencapture")
-            shot.arguments = ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", url.path(percentEncoded: false)]
-            try? shot.run(); shot.waitUntilExit()
-        }
+    // 預覽畫面（畫布與其周圍都是測試視窗）。
+    if frontmostIsSnip() {
+        screenshot(stageArea(canvas.frame), "editor.png")
+        screenshot(canvas.frame, "canvas.png")
     }
 
     requireEditor()
@@ -869,7 +891,7 @@ func testAnnotate() {
     check("馬賽克使條紋不可辨", samples.allSatisfy { (60...200).contains($0) }, "min=\(samples.min()!) max=\(samples.max()!)")
     let ink = redInk(out.image, CGRect(x: 700, y: 320, width: 260, height: 40))
     check("文字畫在點擊位置", ink > 40 && redInk(out.image, CGRect(x: 700, y: 270, width: 260, height: 44)) == 0, "ink=\(ink)")
-    check("復原的框線不輸出、重做後仍無多餘標註", isPaper(pixel(out.image, 1100, 105)) && isPaper(pixel(out.image, 1200, 60)))
+    check("復原的框線不輸出、重做後仍無多餘標註", isPaper(pixel(out.image, 1100, 460)) && isPaper(pixel(out.image, 1200, 420)))
     if let source = CGImageSourceCreateWithURL(outDir.appending(path: "canvas.png") as CFURL, nil),
        let shown = CGImageSourceCreateImageAtIndex(source, 0, nil) {
         let fx = CGFloat(shown.width) / 1520, fy = CGFloat(shown.height) / 540
@@ -912,38 +934,42 @@ func testAnnotate() {
     _ = waitFor(2000) { editorRect == nil && dialRect != nil }
     pause(300)
 
-    // 放棄：⌘W 與關閉鈕都不寫剪貼簿。
-    for label in ["⌘W", "關閉鈕"] {
+    // 放棄：⌘W、放棄鈕與 Esc 都不寫剪貼簿。
+    for label in ["⌘W", "放棄鈕", "Esc 分層", "Esc（無修改）"] {
         if dialRect == nil { _ = captureRegion(textStart, textEnd) }
         guard let c = openEditor(again.pixels) else { check("開啟標註（\(label)）", false); continue }
-        c.stroke((100, 60), (300, 200))
-        let count = changeCount()
-        if label == "⌘W" {
-            shortcut(13, .maskCommand)
+        if label == "Esc（無修改）" {
+            // 面板上的工作階段可能已有標註；沒有新修改時一次 Esc 就關閉。
         } else {
-            requireEditor()
-            let app = AXUIElementCreateApplication(snipPID)
-            if let w = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { attribute($0, kAXCloseButtonAttribute) != nil }),
-               let b = attribute(w, kAXCloseButtonAttribute), let p = center(b as! AXUIElement), editorRect?.contains(p) == true {
-                click(p)
-            } else { check("找到關閉鈕", false) }
+            c.stroke((100, 60), (300, 200))
+        }
+        let count = changeCount()
+        switch label {
+        case "⌘W": shortcut(13, .maskCommand)
+        case "放棄鈕": tap("放棄")
+        case "Esc 分層":
+            shortcut(53)
+            check("Esc 先取消選取", editorRect != nil && !hasText("再按一次 Esc"))
+            shortcut(53)
+            check("有修改時再按 Esc 只提醒", editorRect != nil && hasText("再按一次 Esc"))
+            shortcut(53)
+        default: shortcut(53)
         }
         let closed = waitFor(2000) { editorRect == nil && frontmostIsMe() } != nil
         pause(400)
-        check("\(label) 放棄標註：關窗、還焦點、不寫剪貼簿、無面板", closed && changeCount() == count && dialRect == nil)
+        check("\(label) 放棄標註：關閉、還焦點、不寫剪貼簿、無面板", closed && changeCount() == count && dialRect == nil)
     }
 
-    // 標註中仍可截圖。
+    // 暗場蓋住螢幕，標註中不接受截圖。
     if captureRegion(textStart, textEnd) != nil, openEditor(size) != nil {
         requireEditor()
         let count = changeCount()
-        fullScreenKey()
-        check("標註中仍可截圖", clipboard(after: count) != nil && editorRect != nil)
-        pause(1000)
-        check("SnipGo 在前景時快捷鍵只觸發一次", changeCount() == count + 1, "寫入次數=\(changeCount() - count)")
+        fullScreenKey(); pause(600)
+        requireEditor()
+        selectionKey(); pause(600)
+        check("標註中按截圖快捷鍵不動作", changeCount() == count && !overlayUp && editorRect != nil && dialRect == nil)
         shortcut(13, .maskCommand)
         _ = waitFor(2000) { editorRect == nil }
-        if dialRect != nil { press("關閉") }
     } else { check("標註中截圖", false) }
     onMain { textWindow.orderOut(nil) }
 }
@@ -972,6 +998,323 @@ func testRedaction() {
     onMain { textWindow.orderOut(nil) }
 }
 
+/// 點滑桿的指定比例位置。
+func slide(_ title: String, _ fraction: CGFloat) {
+    requireEditor()
+    guard let frame = elementFrame(title) else { check("找到滑桿 \(title)", false); return }
+    click(CGPoint(x: frame.minX + frame.width * fraction, y: frame.midY)); pause(200)
+}
+func sliderValue(_ title: String) -> String {
+    find(AXUIElementCreateApplication(snipPID)) { attribute($0, kAXDescriptionAttribute) as? String == title }
+        .flatMap { attribute($0, kAXValueDescriptionAttribute) as? String } ?? "-"
+}
+func doubleClick(_ p: CGPoint) {
+    requireEditor()
+    click(p); pause(60)
+    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)!
+        e.flags = []
+        e.setIntegerValueField(.mouseEventClickState, value: 2)
+        e.post(tap: .cghidEventTap)
+        pause(40)
+    }
+    pause(250)
+}
+func isHighlight(_ p: [Int]) -> Bool { p[0] > 230 && p[1] > 200 && p[2] > 80 && p[2] < 215 }
+/// 文字範圍內的紅色像素外框高度。
+func inkHeight(_ image: CGImage, _ r: CGRect) -> Int {
+    let rows = stride(from: Int(r.minY), to: Int(r.maxY), by: 1).filter { y in
+        stride(from: Int(r.minX), to: Int(r.maxX), by: 2).contains { isRedInk(pixel(image, $0, y)) }
+    }
+    return rows.isEmpty ? 0 : rows.last! - rows.first! + 1
+}
+/// 白底測試圖上開啟標註。
+func openBlankEditor() -> Canvas? {
+    show([], size: 16)
+    guard captureRegion(textStart, textEnd) != nil, dialRect != nil else { return nil }
+    return openEditor(CGSize(width: 1520, height: 540))
+}
+func commitEditor() -> Clip? {
+    requireEditor()
+    let count = changeCount()
+    key(36)
+    let clip = clipboard(after: count)
+    _ = waitFor(2000) { editorRect == nil && dialRect != nil }
+    pause(350)
+    return clip
+}
+
+/// 步驟 2：線型、粗細、螢光筆、編號章、字型字級與聚光燈。
+func testTools() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("新工具：開啟標註", false); return }
+    tap("直線"); tap("紅色"); tap("虛線"); slide("粗細", 0.5)
+    check("滑桿可調整粗細", sliderValue("粗細") == "13", sliderValue("粗細"))
+    canvas.stroke((700, 60), (1400, 60))
+    tap("螢光筆"); tap("黃色"); canvas.stroke((700, 140), (900, 140))
+    canvas.stroke((700, 140), (700, 190))
+    tap("編號章"); tap("紅色"); canvas.tapPixel(1000, 150); canvas.tapPixel(1100, 150)
+    tap("文字"); tap("紅色")
+    requireEditor()
+    // 以字首搜尋選取系統下拉選單中的字型。
+    tap("字型")
+    let opened = waitFor(2000) { !windowRects(pid: snipPID, layer: 101).isEmpty } != nil
+    check("字型選單開啟", opened)
+    if opened {
+        pause(400)
+        for code: CGKeyCode in [46, 14, 45, 37, 31] { key(code); pause(40) }
+        pause(300); key(36)
+        _ = waitFor(2000) { windowRects(pid: snipPID, layer: 101).isEmpty }
+        pause(200)
+    }
+    check("選到指定字型", find(AXUIElementCreateApplication(snipPID)) {
+        attribute($0, kAXDescriptionAttribute) as? String == "字型" && attribute($0, kAXValueAttribute) as? String == "Menlo"
+    } != nil)
+    slide("字級", 0.43)
+    canvas.tapPixel(700, 250); paste("Menlo 48"); shortcut(36)
+    tap("聚光燈"); canvas.stroke((660, 20), (1460, 390))
+    tap("選取"); pause(300)
+    if frontmostIsSnip() { screenshot(canvas.frame, "tools-canvas.png") }
+    guard let out = commitEditor() else { check("新工具：輸出", false); return }
+    save(out.image, "tools.png")
+
+    let row = (720..<1380).map { isRedInk(pixel(out.image, $0, 60)) }
+    let runs = row.indices.filter { row[$0] && ($0 == 0 || !row[$0 - 1]) }.count
+    check("虛線有間隙", runs >= 4 && row.contains(false), "段數 \(runs)")
+    check("線寬生效", (720..<1380).contains { isRedInk(pixel(out.image, $0, 70)) } && !(720..<1380).contains { isRedInk(pixel(out.image, $0, 82)) })
+    check("螢光筆半透明、連續兩筆都保留", isHighlight(pixel(out.image, 850, 140)) && isHighlight(pixel(out.image, 700, 180)),
+          "\(pixel(out.image, 850, 140)) \(pixel(out.image, 700, 180))")
+    check("編號章蓋兩個", isRedInk(pixel(out.image, 980, 150)) && isRedInk(pixel(out.image, 1080, 150)))
+    let height = inkHeight(out.image, CGRect(x: 700, y: 240, width: 400, height: 135))
+    check("字級放大生效", height > 55, "字高 \(height)px（預設約 30px）")
+    check("聚光燈框內明亮、框外變暗", isPaper(pixel(out.image, 1300, 200)) && (90...140).contains(pixel(out.image, 300, 100)[0]),
+          "框內 \(pixel(out.image, 1300, 200)[0]) 框外 \(pixel(out.image, 300, 100)[0])")
+    if let source = CGImageSourceCreateWithURL(outDir.appending(path: "tools-canvas.png") as CFURL, nil),
+       let shown = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+        let fx = CGFloat(shown.width) / 1520, fy = CGFloat(shown.height) / 540
+        let points = [(980, 150), (1080, 150), (850, 140), (1300, 200), (300, 100), (1300, 450)]
+        let differing = points.filter { x, y in
+            let a = pixel(shown, Int(CGFloat(x) * fx), Int(CGFloat(y) * fy)), b = pixel(out.image, x, y)
+            return !zip(a, b).allSatisfy { abs($0 - $1) <= 24 }
+        }
+        check("新工具：畫面與匯出一致", differing.isEmpty, "不一致 \(differing)")
+    } else { check("新工具：擷取畫布", false) }
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 步驟 3：選取、移動、掰彎、節點刪除、改樣式、刪除與復原。
+func testEditing() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("編輯：開啟標註", false); return }
+    // 直線 → 掰彎 → 以握把下移 → 雙擊刪節點。
+    tap("直線"); tap("紅色"); slide("粗細", 0.1); tap("實線")
+    canvas.stroke((700, 100), (1300, 100))
+    canvas.stroke((1000, 100), (1000, 250))
+    canvas.stroke((1000, 56), (1000, 256))
+    if frontmostIsSnip() { screenshot(stageArea(canvas.frame), "edit-line.png") }
+    guard let bent = commitEditor() else { check("編輯：掰彎輸出", false); return }
+    check("掰彎：曲線通過拖到的位置", isRedInk(pixel(bent.image, 1000, 450)), "\(pixel(bent.image, 1000, 450))")
+    check("握把移動整條線", isRedInk(pixel(bent.image, 700, 300)) && isRedInk(pixel(bent.image, 1300, 300)) && isPaper(pixel(bent.image, 700, 100)))
+
+    guard let again = openEditor(canvas.pixels) else { check("編輯：再次開啟", false); return }
+    tap("選取"); again.tapPixel(1000, 450)
+    doubleClick(again.point(1000, 450))
+    // 框線：拖角點改大小，再拖邊移動。
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1); again.stroke((700, 60), (900, 160))
+    again.stroke((900, 160), (1000, 200))
+    again.stroke((700, 120), (760, 150))
+    // 取消選取後改色不影響框線；重新點選再改色。
+    tap("直線"); tap("框線"); again.tapPixel(760, 160); tap("藍色")
+    // 刪除與復原。
+    tap("編號章"); tap("紅色"); again.tapPixel(1100, 440); again.tapPixel(1250, 440)
+    again.tapPixel(1100, 440); shortcut(51)
+    shortcut(6, .maskCommand); shortcut(6, [.maskCommand, .maskShift])
+    tap("選取"); again.stroke((1250, 440), (1450, 500))
+    // 雙擊文字改內容。
+    tap("文字"); tap("紅色"); again.tapPixel(1180, 200); paste("AB"); shortcut(36)
+    doubleClick(again.point(1200, 218))
+    shortcut(0, .maskCommand); paste("XYZXYZ"); shortcut(36)
+    shortcut(53)
+    check("編輯：Esc 取消選取後仍開啟", editorRect != nil)
+    if frontmostIsSnip() { screenshot(stageArea(again.frame), "edit-all.png") }
+    guard let out = commitEditor() else { check("編輯：輸出", false); return }
+    save(out.image, "edited.png")
+    check("雙擊刪除節點後變回直線", isRedInk(pixel(out.image, 1000, 300)) && isPaper(pixel(out.image, 1000, 450)))
+    // 原框 (700,60)-(900,160) → 拖角成 (700,60)-(1000,200) → 移動 (+60,+30)。
+    check("拖角點改大小、拖邊移動、改色套用到選取項",
+          isBlueInk(pixel(out.image, 760, 160)) && isBlueInk(pixel(out.image, 1060, 160)) && isBlueInk(pixel(out.image, 900, 230))
+          && isPaper(pixel(out.image, 700, 80)), "\(pixel(out.image, 760, 160)) \(pixel(out.image, 900, 230))")
+    check("Delete 刪除、復原後重做仍刪除", isPaper(pixel(out.image, 1080, 440)))
+    check("選取工具移動編號章", isRedInk(pixel(out.image, 1430, 500)) && isPaper(pixel(out.image, 1230, 440)))
+    let wide = redInk(out.image, CGRect(x: 1270, y: 200, width: 70, height: 36))
+    check("雙擊修改文字內容", wide > 20, "ink=\(wide)")
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 按住 Shift 畫線與拖端點，角度固定在 15° 的倍數。
+func testShiftSnap() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("Shift：開啟標註", false); return }
+    tap("直線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((700, 100), (1000, 120), flags: .maskShift)
+    canvas.stroke((200, 100), (400, 275), flags: .maskShift)
+    tap("箭頭"); tap("藍色")
+    canvas.stroke((1400, 150), (1420, 450), flags: .maskShift)
+    // 螢光筆：中途繞路，放開時偏約 1°，應成為一條水平直線。
+    tap("螢光筆"); tap("黃色"); slide("粗細", 0.25)
+    requireEditor()
+    let detour = [(200, 400), (280, 450), (350, 480), (430, 450), (500, 405)].map { canvas.point(CGFloat($0.0), CGFloat($0.1)) }
+    mouse(.mouseMoved, detour[0]); pause(60); mouse(.leftMouseDown, detour[0], flags: .maskShift); pause(60)
+    for p in detour.dropFirst() { mouse(.leftMouseDragged, p, flags: .maskShift); pause(40) }
+    mouse(.leftMouseUp, detour.last!, flags: .maskShift); pause(150)
+    guard let out = commitEditor() else { check("Shift：輸出", false); return }
+    save(out.image, "shift.png")
+    check("直線吸附水平（約 4° → 0°）", isRedInk(pixel(out.image, 950, 100)) && isPaper(pixel(out.image, 950, 117)))
+    check("直線吸附斜角（約 41° → 45°）", isRedInk(pixel(out.image, 350, 250)) && isPaper(pixel(out.image, 350, 231)))
+    check("箭頭吸附垂直（約 86° → 90°）", isBlueInk(pixel(out.image, 1400, 350)) && isPaper(pixel(out.image, 1415, 350)))
+    check("螢光筆吸附成水平直線（不跟著繞路）",
+          isHighlight(pixel(out.image, 350, 400)) && isHighlight(pixel(out.image, 490, 400)) && isPaper(pixel(out.image, 350, 470)),
+          "\(pixel(out.image, 350, 400)) \(pixel(out.image, 490, 400)) \(pixel(out.image, 350, 470))")
+    guard let again = openEditor(canvas.pixels) else { check("Shift：再次開啟", false); return }
+    tap("選取"); again.tapPixel(850, 100)
+    again.stroke((1001, 100), (1000, 230), flags: .maskShift)
+    guard let moved = commitEditor() else { check("Shift：拖端點輸出", false); return }
+    save(moved.image, "shift-node.png")
+    check("拖端點吸附（約 23° → 30°）", isRedInk(pixel(moved.image, 850, 187)) && isPaper(pixel(moved.image, 850, 165)))
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// ⇧Return 換行，Return 結束輸入。
+func testMultiline() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("換行：開啟標註", false); return }
+    let field = { elementFrame("標註文字") }
+    tap("文字"); tap("紅色"); slide("字級", 0.15)
+    canvas.tapPixel(700, 120); paste("FIRST")
+    let one = field()?.height ?? 0
+    shortcut(36, .maskShift)
+    check("⇧Return 不結束輸入、輸入框長高", (field()?.height ?? 0) > one * 1.6, "\(one) → \(field()?.height ?? 0)")
+    paste("SECOND LINE")
+    if frontmostIsSnip() { screenshot(canvas.frame, "multiline-editing.png") }
+    shortcut(36)
+    check("Return 結束輸入、仍在標註", field() == nil && editorRect != nil)
+    doubleClick(canvas.point(760, 210))
+    check("雙擊第二行可修改", field() != nil)
+    shortcut(53)
+    guard let out = commitEditor() else { check("換行：輸出", false); return }
+    save(out.image, "multiline.png")
+    let upper = redInk(out.image, CGRect(x: 700, y: 125, width: 150, height: 40))
+    let lower = redInk(out.image, CGRect(x: 700, y: 185, width: 150, height: 40))
+    let upperTail = redInk(out.image, CGRect(x: 930, y: 125, width: 90, height: 40))
+    let lowerTail = redInk(out.image, CGRect(x: 930, y: 185, width: 90, height: 40))
+    check("輸出為兩行文字", upper > 20 && lower > 20 && upperTail == 0 && lowerTail > 5, "\(upper) \(lower) \(upperTail) \(lowerTail)")
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
+func rowValue(_ n: Int) -> String {
+    guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == "圖層 \(n)" })
+    else { return "-" }
+    let values = [kAXValueDescriptionAttribute, kAXValueAttribute].compactMap { attribute(e, $0) as? String }
+    return values.first { !$0.isEmpty } ?? "-"
+}
+func rows(_ count: Int) -> [String] { (1...count).map(rowValue) }
+func clickElement(_ description: String) {
+    requireEditor()
+    guard let r = elementFrame(description) else { check("找到 \(description)", false); return }
+    click(CGPoint(x: r.midX, y: r.midY)); pause(250)
+}
+func dragRow(_ from: Int, to: Int) {
+    requireEditor()
+    guard let a = elementFrame("圖層 \(from)"), let b = elementFrame("圖層 \(to)") else {
+        check("找到圖層列 \(from)→\(to)", false); return
+    }
+    dragPointer(CGPoint(x: a.midX, y: a.midY), CGPoint(x: a.midX, y: b.midY)); pause(250)
+}
+
+/// 圖層清單：排序、顯示、點選、刪除、收合。
+func testLayers() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("圖層：開啟標註", false); return }
+    check("圖層清單預設開啟且為空", hasText("尚無標註"))
+    tap("直線"); tap("紅色"); tap("實線"); slide("粗細", 0.3); canvas.stroke((700, 300), (1300, 300))
+    tap("框線"); tap("藍色"); tap("實線"); slide("粗細", 0.1); canvas.stroke((750, 200), (900, 400))
+    tap("馬賽克"); canvas.stroke((1100, 250), (1250, 350))
+    tap("編號章"); tap("紅色"); canvas.tapPixel(800, 460); canvas.tapPixel(950, 460)
+    let initial = ["編號章 2", "編號章 1", "框線", "直線", "馬賽克"]
+    check("清單由上到下、馬賽克預設在底層", rows(5) == initial, "\(rows(5))")
+    dragRow(5, to: 1)
+    check("拖曳列到最上層", rows(5) == ["馬賽克", "編號章 2", "編號章 1", "框線", "直線"], "\(rows(5))")
+    shortcut(6, .maskCommand)
+    check("排序可復原", rows(5) == initial, "\(rows(5))")
+    shortcut(6, [.maskCommand, .maskShift])
+    dragRow(2, to: 3)
+    check("改順序不改編號", rows(3) == ["馬賽克", "編號章 1", "編號章 2"], "\(rows(3))")
+    clickElement("圖層 4 顯示切換")
+    check("隱藏圖層", rowValue(4) == "框線（隱藏）", rowValue(4))
+    clickElement("圖層 5"); tap("綠色")
+    if let r = elementFrame("圖層 1"), let last = elementFrame("圖層 5"), frontmostIsSnip() {
+        screenshot(CGRect(x: 16, y: r.minY - 50, width: 252, height: last.maxY - r.minY + 70), "layers-panel.png")
+        screenshot(canvas.frame, "layers-canvas.png")
+    }
+    clickElement("圖層 2 刪除")
+    check("從清單刪除、編號重排", rows(4) == ["馬賽克", "編號章 1", "框線（隱藏）", "直線"], "\(rows(4))")
+    tap("圖層"); pause(200)
+    check("圖層按鈕可收起清單", elementFrame("圖層 1") == nil)
+    tap("圖層"); pause(200)
+    check("圖層按鈕可再打開", rowValue(1) == "馬賽克")
+    guard let out = commitEditor() else { check("圖層：輸出", false); return }
+    save(out.image, "layers.png")
+    check("上層馬賽克蓋住下面的線", isPaper(pixel(out.image, 1175, 300)))
+    check("清單點選後改色", isGreenInk(pixel(out.image, 1050, 300)), "\(pixel(out.image, 1050, 300))")
+    check("隱藏的框線不輸出", isPaper(pixel(out.image, 750, 240)), "\(pixel(out.image, 750, 240))")
+    check("刪除的編號章不輸出、另一個保留", isPaper(pixel(out.image, 780, 460)) && isRedInk(pixel(out.image, 930, 460)))
+    guard openEditor(canvas.pixels) != nil else { check("圖層：再次開啟", false); return }
+    check("再次開啟保留順序與隱藏", rows(4) == ["馬賽克", "編號章 1", "框線（隱藏）", "直線"], "\(rows(4))")
+    shortcut(13, .maskCommand)
+    _ = waitFor(2000) { editorRect == nil }
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 畫布加上下方（或上方）筆盒的範圍，避開選單列。
+func stageArea(_ canvas: CGRect) -> CGRect {
+    let places = ["箭頭", "複製", "紅色"].compactMap { button($0).flatMap(center) }
+    let all = places.reduce(canvas) { $0.union(CGRect(origin: $1, size: .zero).insetBy(dx: -90, dy: -90)) }
+    return all.insetBy(dx: -24, dy: -24).intersection(CGRect(x: 0, y: 50, width: W, height: H - 50))
+}
+
+func testStagePlacement() {
+    requireFront()
+    // 靠近螢幕底部：筆盒改放上方，影像不移動。
+    let low = CGPoint(x: 400, y: H - 240), lowEnd = CGPoint(x: 700, y: H - 80)
+    if captureRegion(low, lowEnd) != nil, let canvas = openEditor(CGSize(width: 300 * S, height: 160 * S)) {
+        let done = button("複製").flatMap(center) ?? .zero
+        check("靠底部：影像原位、筆盒在上方", abs(canvas.frame.minY - low.y) <= 1 && abs(canvas.frame.minX - low.x) <= 1
+              && done.y < canvas.frame.minY, "畫布 \(canvas.frame) 複製 \(done)")
+        shortcut(13, .maskCommand)
+        _ = waitFor(2000) { editorRect == nil }
+    } else { check("靠底部開啟標註", false) }
+
+    // 視窗截圖：停在該視窗的位置。
+    closeOverlay()
+    let count = changeCount()
+    if openOverlay() != nil {
+        pause(250); click(CGPoint(x: 250, y: 250))
+        if clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil {
+            pause(350)
+            if let canvas = openEditor(CGSize(width: 600 * S, height: 400 * S)) {
+                check("視窗截圖停在視窗原位", abs(canvas.frame.minX - 200) <= 1 && abs(canvas.frame.minY - 200) <= 1
+                      && abs(canvas.frame.width - 600) <= 1, "\(canvas.frame)")
+                shortcut(13, .maskCommand)
+                _ = waitFor(2000) { editorRect == nil }
+            } else { check("視窗截圖開啟標註", false) }
+        } else { check("視窗截圖", false) }
+    } else { check("定位：overlay", false) }
+}
+
 /// 整個螢幕的大圖：視窗需縮小放得下。影像含選單列，不存檔。
 func testAnnotateFullScreen() {
     requireFront()
@@ -981,12 +1324,15 @@ func testAnnotateFullScreen() {
     guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { check("全螢幕截圖", false); return }
     pause(200)
     let size = CGSize(width: screen.frame.width * S, height: H * S)
-    guard let canvas = openEditor(size), let rect = editorRect else { check("開啟大圖標註", false); return }
-    let area = CGRect(x: visible.minX, y: H - visible.maxY, width: visible.width, height: visible.height)
-    check("大圖標註視窗在可見範圍內", area.contains(rect) && canvas.frame.width < screen.frame.width
-          && abs(canvas.frame.width / canvas.frame.height - size.width / size.height) < 0.01, "\(rect) 畫布 \(canvas.frame.size)")
+    guard let canvas = openEditor(size) else { check("開啟大圖標註", false); return }
+    check("大圖時圖層清單預設收起", !hasText("尚無標註"))
+    let done = button("複製").flatMap(center) ?? .zero
+    check("大圖縮小置中、筆盒在下方且都在螢幕內",
+          CGRect(x: 0, y: H - visible.maxY, width: W, height: visible.maxY).contains(canvas.frame) && canvas.frame.width < W
+          && abs(canvas.frame.width / canvas.frame.height - size.width / size.height) < 0.01
+          && done.y > canvas.frame.maxY && done.y < H, "畫布 \(canvas.frame) 複製 \(done)")
     tap("馬賽克"); canvas.stroke((20, 150), (size.width - 20, size.height - 20))
-    tap("框線"); canvas.stroke((400, 400), (900, 700))
+    tap("框線"); tap("紅色"); canvas.stroke((400, 400), (900, 700))
     requireEditor()
     count = changeCount()
     key(36) // 不加暫停，才能量到按鍵到可貼上的時間
@@ -1057,11 +1403,14 @@ func testMenuBar() {
     requireFront()
     let app = AXUIElementCreateApplication(snipPID)
     AXUIElementSetMessagingTimeout(app, 1)
-    guard let item = find(app, {
-        attribute($0, kAXRoleAttribute) as? String == kAXMenuBarItemRole && attribute($0, kAXTitleAttribute) as? String == "SnipGo"
-    }) else {
-        check("找到選單列圖示", false); return
+    // 剛啟動時狀態列圖示可能尚未登記。
+    var item: AXUIElement?
+    _ = waitFor(8000) {
+        guard let bar = attribute(app, "AXExtrasMenuBar") else { return false }
+        item = (attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first
+        return item != nil
     }
+    guard let item else { check("找到選單列圖示", false); return }
     AXUIElementPerformAction(item, kAXPressAction as CFString)
     guard waitFor(2000, { !windowRects(pid: snipPID, layer: 101).isEmpty }) != nil else { check("開啟 SnipGo 選單", false); return }
     pause(500)
@@ -1102,6 +1451,26 @@ func testGallery() {
         screenshot(area, "gallery-ocr.png")
         press("關閉")
     } else { check("展示：面板", false) }
+    if captureRegion(textStart, textEnd) != nil, let canvas = openEditor(CGSize(width: 1520, height: 540)) {
+        let area = stageArea(canvas.frame)
+        tap("框線"); tap("虛線"); canvas.stroke((40, 30), (660, 190))
+        tap("箭頭"); tap("藍色"); canvas.stroke((1100, 440), (700, 140)); canvas.stroke((900, 290), (1000, 190))
+        tap("螢光筆"); canvas.stroke((60, 106), (620, 106))
+        tap("編號章"); canvas.tapPixel(760, 60); canvas.tapPixel(840, 60)
+        tap("文字"); tap("紅色"); slide("字級", 0.2); canvas.tapPixel(940, 40); paste("重點在這裡"); shortcut(36)
+        tap("馬賽克"); canvas.stroke((40, 220), (560, 300))
+        tap("聚光燈"); canvas.stroke((20, 20), (1200, 460))
+        for tool in ["直線", "文字", "聚光燈"] {
+            tap(tool); park(); pause(500)
+            requireEditor()
+            screenshot(area, "stage-\(tool).png")
+        }
+        // 選取中的曲線：節點與移動握把。
+        tap("選取"); canvas.tapPixel(900, 290); park(); pause(300)
+        screenshot(area, "stage-selected.png")
+        shortcut(13, .maskCommand)
+        _ = waitFor(2000) { editorRect == nil }
+    } else { check("展示：標註", false) }
     onMain { scene.orderOut(nil); textWindow.orderOut(nil) }
 }
 
@@ -1204,8 +1573,8 @@ func testHeap() {
     heap.waitUntilExit()
     try? report.write(to: outDir.appending(path: "heap.txt"), atomically: true, encoding: .utf8)
     check("heap 可讀取", heap.terminationStatus == 0 && report.contains("Physical footprint"))
-    // 面板與標註視窗都關閉後，原圖持有者應已釋放。
-    let names = ["CaptureSession", "EditorModel", "CanvasView", "EditorWindow", "SelectionView", "SpeedDialPanel"]
+    // 面板與標註畫面都關閉後，原圖持有者應已釋放。
+    let names = ["CaptureSession", "EditorModel", "CanvasView", "StagePanel", "SelectionView", "SpeedDialPanel"]
     let alive = report.split(separator: "\n").filter { line in names.contains { line.contains($0) } }
     for line in alive { print("INFO | heap | \(line)") }
     print("INFO | heap | 符合的類別列數 \(alive.count)")
@@ -1322,7 +1691,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("layers", testLayers),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),

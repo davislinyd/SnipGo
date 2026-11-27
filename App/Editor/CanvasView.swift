@@ -3,25 +3,49 @@ import SnipGoCore
 
 /// 顯示原圖與標註，滑鼠操作轉成原圖像素座標。
 final class CanvasView: NSView, NSTextFieldDelegate {
-    var onReturn: () -> Void = {}
+    /// 命中與握把的容許距離（point）。
+    private static let reach: CGFloat = 7
+    /// 移動握把在線條上方的距離（point）。
+    private static let gripOffset: CGFloat = 22
+
+    private enum Drag {
+        /// 畫新標註；`hit` 是單擊時要選取的既有標註。
+        case create(hit: Int?)
+        case move(Annotation, index: Int)
+        case handle(Annotation, index: Int, handle: Int)
+        /// 拖線身：第一次移動時才插入節點。
+        case bend(Annotation, index: Int)
+        case none
+    }
 
     private let image: CGImage
     private let unit: CGFloat
     private let model: EditorModel
-    private var dragStart: CGPoint?
-    private var draft: Annotation?
+    private var drag = Drag.none
+    private var dragStart = CGPoint.zero
+    private var isDragging = false
+    private var strokePoints: [CGPoint] = []
+    private var lastPoint = CGPoint.zero
     private var textField: NSTextField?
     private var textOrigin = CGPoint.zero
+    /// 正在改內容的既有文字。
+    private var editingIndex: Int?
 
     init(image: CGImage, unit: CGFloat, model: EditorModel) {
         self.image = image
         self.unit = unit
         self.model = model
         super.init(frame: .zero)
+        // 在暗場上浮起。
+        wantsLayer = true
+        let lift = NSShadow()
+        lift.shadowColor = .black.withAlphaComponent(0.6)
+        lift.shadowBlurRadius = 18
+        lift.shadowOffset = NSSize(width: 0, height: -6)
+        shadow = lift
         model.onChange = { [weak self] in
-            guard let self else { return }
-            textField?.textColor = NSColor(cgColor: self.model.color.cgColor)
-            needsDisplay = true
+            self?.styleTextField()
+            self?.needsDisplay = true
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
@@ -38,10 +62,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
     /// 最大顯示成螢幕上的原尺寸，放不下才縮小。
     private var imageRect: CGRect { Geometry.fitRect(imageSize, in: bounds, maxScale: 1 / unit) }
+    /// 每個 view point 等於幾個影像像素。
+    private var pixelsPerPoint: CGFloat { imageSize.width / imageRect.width }
 
     override func accessibilityFrame() -> NSRect {
         window?.convertToScreen(convert(imageRect, to: nil)) ?? .zero
     }
+
+    // MARK: - 繪製
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
@@ -53,46 +81,263 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         context.clip(to: full)
         context.interpolationQuality = .high
         Renderer.drawImage(image, in: full, context: context)
-        Renderer.draw(model.history.items + [draft].compactMap { $0 }, over: image, unit: unit, in: context)
+        var shown = model.items
+        if let editingIndex, shown.indices.contains(editingIndex) { shown.remove(at: editingIndex) }
+        Renderer.draw(shown, over: image, unit: unit, in: context)
         context.restoreGState()
+        if editingIndex == nil, let selected = model.selected { drawSelection(selected, in: context) }
     }
+
+    /// 選取框與握把只畫在畫面上，不進輸出。
+    private func drawSelection(_ annotation: Annotation, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        if case .line = annotation {} else {
+            let outline = viewRect(annotation.bounds(unit: unit)).insetBy(dx: -3, dy: -3)
+            context.setLineWidth(1)
+            context.setStrokeColor(gray: 0, alpha: 0.7)
+            context.stroke(outline)
+            context.setStrokeColor(gray: 1, alpha: 1)
+            context.setLineDash(phase: 0, lengths: [4, 3])
+            context.stroke(outline)
+            context.setLineDash(phase: 0, lengths: [])
+        }
+        for handle in annotation.handles { drawHandle(viewPoint(handle), in: context) }
+        if let grip = grip(of: annotation) {
+            drawHandle(grip, size: 14, in: context)
+            // 十字箭號表示移動。
+            context.setFillColor(gray: 0.1, alpha: 1)
+            context.fill(CGRect(x: grip.x - 4, y: grip.y - 1, width: 8, height: 2))
+            context.fill(CGRect(x: grip.x - 1, y: grip.y - 4, width: 2, height: 8))
+        }
+    }
+
+    /// 像素風方形握把。
+    private func drawHandle(_ center: CGPoint, size: CGFloat = 9, in context: CGContext) {
+        let square = CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)
+        context.setFillColor(gray: 0.1, alpha: 1)
+        context.fill(square)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(square.insetBy(dx: 1.5, dy: 1.5))
+    }
+
+    private func grip(of annotation: Annotation) -> CGPoint? {
+        guard case .line = annotation else { return nil }
+        let box = viewRect(annotation.bounds(unit: unit))
+        let y = box.minY - Self.gripOffset
+        // 上方超出畫布時改放下方。
+        return CGPoint(x: box.midX, y: y > imageRect.minY ? y : box.maxY + Self.gripOffset)
+    }
+
+    private func viewPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(
+            x: imageRect.minX + point.x / pixelsPerPoint, y: imageRect.minY + point.y / pixelsPerPoint)
+    }
+
+    private func viewRect(_ rect: CGRect) -> CGRect {
+        CGRect(
+            origin: viewPoint(rect.origin),
+            size: CGSize(width: rect.width / pixelsPerPoint, height: rect.height / pixelsPerPoint))
+    }
+
+    private func imagePoint(_ point: CGPoint) -> CGPoint {
+        Geometry.imagePoint(point, in: imageRect, imageSize: imageSize)
+    }
+
+    // MARK: - 滑鼠
 
     override func mouseDown(with event: NSEvent) {
         finishTextEditing()
+        window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        guard imageRect.contains(point) else { return }
-        if model.tool == .text {
-            beginTextEditing(at: point)
+        dragStart = point
+        isDragging = false
+        drag = .none
+
+        if event.clickCount == 2, handleDoubleClick(at: point) { return }
+        // 移動握把可能落在影像外緣。
+        if let index = model.selection, let selected = model.selected {
+            if let grip = grip(of: selected), near(point, grip, Self.reach + 3) {
+                drag = .move(selected, index: index)
+                return
+            }
+            if let handle = handleIndex(of: selected, at: point) {
+                drag = .handle(selected, index: index, handle: handle)
+                return
+            }
+        }
+        guard imageRect.contains(point) else {
+            model.selection = nil
+            return
+        }
+
+        let target = imagePoint(point)
+        if let index = model.selection, let selected = model.selected,
+           selected.hits(target, tolerance: tolerance, unit: unit, includingInterior: model.tool == .select) {
+            if case .line = selected {
+                drag = .bend(selected, index: index)
+            } else {
+                drag = .move(selected, index: index)
+            }
+            return
+        }
+        let hit = model.items.topmost(
+            at: target, tolerance: tolerance, unit: unit, includingInterior: model.tool == .select)
+        if model.tool == .select {
+            model.selection = hit
+            if let hit { drag = .move(model.items[hit].annotation, index: hit) }
         } else {
-            dragStart = point
+            drag = .create(hit: hit)
+            strokePoints = [target]
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = dragStart else { return }
-        draft = annotation(from: start, to: convert(event.locationInWindow, from: nil))
-        needsDisplay = true
+        let point = convert(event.locationInWindow, from: nil)
+        if !isDragging {
+            guard Geometry.isDrag(from: dragStart, to: point) else { return }
+            isDragging = true
+            if case .create = drag { model.selection = nil }
+            if case .bend(let line, let index) = drag,
+               let inserted = line.insertingNode(at: imagePoint(dragStart)) {
+                drag = .handle(inserted.annotation, index: index, handle: inserted.index)
+            }
+        }
+        update(to: point, constrained: event.modifierFlags.contains(.shift))
+    }
+
+    /// 拖曳中按下或放開 Shift 立即生效。
+    override func flagsChanged(with event: NSEvent) {
+        guard isDragging else { return super.flagsChanged(with: event) }
+        update(to: lastPoint, constrained: event.modifierFlags.contains(.shift))
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let start = dragStart else { return }
-        let end = convert(event.locationInWindow, from: nil)
-        dragStart = nil
-        draft = nil
-        if Geometry.isDrag(from: start, to: end), let annotation = annotation(from: start, to: end) {
-            model.history.add(annotation)
+        defer {
+            drag = .none
+            isDragging = false
+            strokePoints = []
         }
-        needsDisplay = true
+        let point = convert(event.locationInWindow, from: nil)
+        if isDragging {
+            let isConstrained = event.modifierFlags.contains(.shift)
+            update(to: point, constrained: isConstrained)
+            guard case .create = drag else { return model.commitDraft() }
+            // 預覽用的清單丟掉，改由模型正式新增。
+            let created = model.draft == nil
+                ? nil : annotation(to: constrain(point, isConstrained), constrained: isConstrained)
+            model.draft = nil
+            // 拖回起點附近視為取消；自由筆畫的螢光筆可以繞回原處。
+            let isFreehand = model.tool == .highlight && !isConstrained
+            guard let created, isFreehand || Geometry.isDrag(from: dragStart, to: point) else { return }
+            // 螢光筆常連續畫好幾筆，不自動選取，避免下一筆變成拖動上一筆。
+            model.add(created, selecting: created.tool != .highlight)
+        } else if case .create(let hit) = drag {
+            click(at: imagePoint(point), hit: hit)
+        }
     }
 
-    override func keyDown(with event: NSEvent) {
-        // Return 與數字鍵盤 Enter。
-        if event.keyCode == 36 || event.keyCode == 76 {
-            onReturn()
-        } else {
-            super.keyDown(with: event)
+    private func update(to point: CGPoint, constrained: Bool) {
+        lastPoint = point
+        let target = imagePoint(point)
+        var items = model.history.items
+        switch drag {
+        case .create:
+            if model.tool == .highlight { strokePoints.append(target) }
+            guard let new = annotation(to: constrain(point, constrained), constrained: constrained) else { return }
+            items.insert(new)
+        case .move(let original, let index):
+            let start = imagePoint(dragStart)
+            items[index].annotation = original.moved(by: CGVector(dx: target.x - start.x, dy: target.y - start.y))
+        case .handle(let original, let index, let handle):
+            var end = target
+            // 以前一個節點為基準；拖起點時以第二個節點為基準。
+            if constrained, case .line(let nodes, _, _) = original {
+                end = Geometry.snapped(target, around: nodes[handle > 0 ? handle - 1 : 1])
+            }
+            items[index].annotation = original.movingHandle(handle, to: end)
+        case .bend, .none:
+            return
+        }
+        model.draft = items
+    }
+
+    /// 畫直線、箭頭與螢光筆時按住 Shift，角度固定在 15° 的倍數。
+    private func constrain(_ point: CGPoint, _ constrained: Bool) -> CGPoint {
+        let target = imagePoint(point)
+        guard constrained, [.line, .arrow, .highlight].contains(model.tool), let start = strokePoints.first
+        else { return target }
+        return Geometry.snapped(target, around: start)
+    }
+
+    /// 沒有拖曳：選取既有標註，或蓋章、輸入文字。
+    private func click(at target: CGPoint, hit: Int?) {
+        if let hit {
+            model.selection = hit
+            return
+        }
+        switch model.tool {
+        case .step:
+            let style = model.style(of: .step)
+            model.add(.step(at: target, color: style.color, size: style.size))
+        case .text:
+            model.selection = nil
+            beginTextEditing(at: target)
+        default:
+            model.selection = nil
         }
     }
+
+    /// 雙擊節點刪除；雙擊文字改內容。
+    private func handleDoubleClick(at point: CGPoint) -> Bool {
+        if let index = model.selection, let selected = model.selected,
+           let handle = handleIndex(of: selected, at: point), let shorter = selected.removingNode(handle) {
+            var items = model.items
+            items[index].annotation = shorter
+            model.apply(items)
+            return true
+        }
+        let target = imagePoint(point)
+        guard let index = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: false),
+              case .text(let string, let origin, _) = model.items[index].annotation
+        else { return false }
+        model.selection = index
+        beginTextEditing(at: origin, replacing: index, string: string)
+        return true
+    }
+
+    private var tolerance: CGFloat { Self.reach * pixelsPerPoint }
+
+    private func near(_ a: CGPoint, _ b: CGPoint, _ distance: CGFloat) -> Bool {
+        hypot(a.x - b.x, a.y - b.y) <= distance
+    }
+
+    private func handleIndex(of annotation: Annotation, at point: CGPoint) -> Int? {
+        annotation.handles.firstIndex { near(point, viewPoint($0), Self.reach) }
+    }
+
+    private func annotation(to end: CGPoint, constrained: Bool) -> Annotation? {
+        guard let start = strokePoints.first else { return nil }
+        let rect = CGRect(
+            x: min(start.x, end.x), y: min(start.y, end.y),
+            width: abs(start.x - end.x), height: abs(start.y - end.y))
+        let style = model.style(of: model.tool)
+        return switch model.tool {
+        case .arrow: .line(points: [start, end], style: style.line, hasArrow: true)
+        case .line: .line(points: [start, end], style: style.line, hasArrow: false)
+        case .rectangle: .rectangle(rect, style: style.line)
+        // 按住 Shift 時整筆是直線；放開則回到手繪路徑。
+        case .highlight:
+            .highlight(
+                points: constrained ? [start, end] : strokePoints, color: style.color, width: style.width)
+        case .spotlight: .spotlight(rect)
+        case .mosaic: .mosaic(rect)
+        case .step: .step(at: end, color: style.color, size: style.size)
+        case .select, .text: nil
+        }
+    }
+
+    // MARK: - 文字輸入
 
     /// 把輸入中的文字變成標註。
     func finishTextEditing() {
@@ -100,57 +345,94 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         textField = nil
         // 先交回焦點，讓輸入法組字中的內容寫回欄位。
         window?.makeFirstResponder(self)
-        let string = field.stringValue
+        // 結尾的空行不保留。
+        var string = field.stringValue
+        while string.last?.isNewline == true { string.removeLast() }
         field.removeFromSuperview()
-        if !string.trimmingCharacters(in: .whitespaces).isEmpty {
-            model.history.add(.text(string, at: textOrigin, color: model.color))
+        let isBlank = string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let index = editingIndex {
+            editingIndex = nil
+            var items = model.items
+            guard items.indices.contains(index), case .text(_, let origin, let style) = items[index].annotation
+            else { return }
+            if isBlank {
+                model.removeLayer(at: index)
+            } else {
+                items[index].annotation = .text(string, at: origin, style: style)
+                model.apply(items)
+            }
+        } else if !isBlank {
+            model.add(.text(string, at: textOrigin, style: model.style(of: .text).text))
         }
+        needsDisplay = true
     }
 
     private func cancelTextEditing() {
         guard let field = textField else { return }
         textField = nil
+        editingIndex = nil
         window?.makeFirstResponder(self)
         field.removeFromSuperview()
+        needsDisplay = true
     }
 
-    private func annotation(from start: CGPoint, to end: CGPoint) -> Annotation? {
-        let a = Geometry.imagePoint(start, in: imageRect, imageSize: imageSize)
-        let b = Geometry.imagePoint(end, in: imageRect, imageSize: imageSize)
-        let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-        return switch model.tool {
-        case .arrow: .arrow(from: a, to: b, color: model.color)
-        case .rectangle: .rectangle(rect, color: model.color)
-        case .mosaic: .mosaic(rect)
-        case .text: nil
-        }
-    }
-
-    private func beginTextEditing(at point: CGPoint) {
-        textOrigin = Geometry.imagePoint(point, in: imageRect, imageSize: imageSize)
-        let size = Renderer.fontSize * unit * imageRect.width / imageSize.width
-        let field = NSTextField(string: "")
-        field.font = .systemFont(ofSize: size, weight: .bold)
-        field.textColor = NSColor(cgColor: model.color.cgColor)
+    private func beginTextEditing(at origin: CGPoint, replacing index: Int? = nil, string: String = "") {
+        textOrigin = origin
+        editingIndex = index
+        let field = NSTextField(string: string)
         field.isBordered = false
         field.drawsBackground = true
         field.backgroundColor = .textBackgroundColor.withAlphaComponent(0.6)
         field.focusRingType = .none
+        field.usesSingleLineMode = false
+        field.maximumNumberOfLines = 0
+        field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.delegate = self
         field.setAccessibilityLabel("標註文字")
+        addSubview(field)
+        textField = field
+        styleTextField()
+        window?.makeFirstResponder(field)
+        needsDisplay = true
+    }
+
+    /// 輸入框的字型、顏色、位置與大小跟著目前樣式與內容。
+    private func styleTextField() {
+        guard let field = textField else { return }
+        let style = editingIndex == nil ? model.style(of: .text).text : model.style.text
+        let size = style.size * unit / pixelsPerPoint
+        let font = Renderer.font(style, size: size) as NSFont
+        field.font = font
+        field.textColor = NSColor(cgColor: style.color.cgColor)
+        (field.currentEditor() as? NSTextView)?.font = font
+        let point = viewPoint(textOrigin)
+        // 結尾是換行時補一個字，讓空行也算進高度。
+        let text = field.stringValue
+        let measured = NSAttributedString(
+            string: text.isEmpty || text.last?.isNewline == true ? text + " " : text, attributes: [.font: font]
+        ).boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading])
         // 欄位內有約 2pt 的左右留白。
         field.frame = CGRect(
             x: point.x - 2, y: point.y,
-            width: max(80, bounds.maxX - point.x), height: field.intrinsicContentSize.height)
-        addSubview(field)
-        textField = field
-        window?.makeFirstResponder(field)
+            width: max(80, bounds.maxX - point.x, measured.width + 10), height: measured.height.rounded(.up) + 2)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        styleTextField()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
-        case #selector(NSResponder.insertNewline(_:)): finishTextEditing()
+        case #selector(NSResponder.insertNewline(_:)):
+            // Shift+Return 換行，Return 結束。
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+            } else {
+                finishTextEditing()
+            }
         case #selector(NSResponder.cancelOperation(_:)): cancelTextEditing()
         default: return false
         }

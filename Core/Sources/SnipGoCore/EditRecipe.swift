@@ -17,11 +17,11 @@ public enum ImageFormat: CaseIterable, Sendable {
 public struct EditRecipe: Equatable, Sendable {
     public var scale: OutputScale
     public var format: ImageFormat
-    public var annotations: [Annotation]
+    public var layers: [AnnotationLayer]
 
-    public init(scale: OutputScale = .full, format: ImageFormat = .png, annotations: [Annotation] = []) {
+    public init(scale: OutputScale = .full, format: ImageFormat = .png, layers: [AnnotationLayer] = []) {
         self.scale = scale
         self.format = format
-        self.annotations = annotations
+        self.layers = layers
     }
 }

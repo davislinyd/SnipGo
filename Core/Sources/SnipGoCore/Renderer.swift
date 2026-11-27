@@ -4,14 +4,13 @@ import Foundation
 
 /// 編輯器預覽與匯出共用。`unit` 是螢幕倍率，線寬、字級與馬賽克格都以它換算成像素。
 public enum Renderer {
-    static let lineWidth: CGFloat = 3
-    public static let fontSize: CGFloat = 18
     static let mosaicBlock: CGFloat = 12
+    private static let spotlightDim: CGFloat = 0.55
+    private static let highlightAlpha: CGFloat = 0.4
 
     /// 標註 → 縮放。
     static func render(_ original: CGImage, recipe: EditRecipe, unit: CGFloat) -> CGImage? {
-        guard let source = recipe.annotations.isEmpty
-            ? original : annotated(original, recipe.annotations, unit: unit)
+        guard let source = recipe.layers.isEmpty ? original : annotated(original, recipe.layers, unit: unit)
         else { return nil }
 
         // JPEG 沒有透明度，先鋪白底（否則視窗圓角會變黑）。
@@ -22,9 +21,9 @@ public enum Renderer {
 
     /// 顯示用縮圖，含標註；不放大。
     public static func thumbnail(
-        _ image: CGImage, _ annotations: [Annotation], unit: CGFloat, fitting limit: CGSize
+        _ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, fitting limit: CGSize
     ) -> CGImage? {
-        guard let source = annotations.isEmpty ? image : annotated(image, annotations, unit: unit) else { return nil }
+        guard let source = layers.isEmpty ? image : annotated(image, layers, unit: unit) else { return nil }
         let factor = min(1, limit.width / CGFloat(source.width), limit.height / CGFloat(source.height))
         return factor == 1 ? source : resized(source, by: factor, isOpaque: false)
     }
@@ -47,19 +46,19 @@ public enum Renderer {
     }
 
     /// 原始尺寸的標註結果。
-    public static func annotated(_ image: CGImage, _ annotations: [Annotation], unit: CGFloat) -> CGImage? {
+    public static func annotated(_ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat) -> CGImage? {
         guard let context = bitmap(width: image.width, height: image.height, like: image, alpha: .premultipliedFirst)
         else { return nil }
         context.translateBy(x: 0, y: CGFloat(image.height))
         context.scaleBy(x: 1, y: -1)
         drawImage(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), context: context)
-        draw(annotations, over: image, unit: unit, in: context)
+        draw(layers, over: image, unit: unit, in: context)
         return context.makeImage()
     }
 
-    /// 只套用馬賽克，供 OCR 使用。
-    public static func redacted(_ image: CGImage, _ annotations: [Annotation], unit: CGFloat) -> CGImage? {
-        let mosaics = annotations.filter { if case .mosaic = $0 { true } else { false } }
+    /// 只套用可見的馬賽克，供 OCR 使用。
+    public static func redacted(_ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat) -> CGImage? {
+        let mosaics = layers.filter { if case .mosaic = $0.annotation { !$0.isHidden } else { false } }
         return mosaics.isEmpty ? image : annotated(image, mosaics, unit: unit)
     }
 
@@ -72,25 +71,77 @@ public enum Renderer {
         context.restoreGState()
     }
 
-    /// `context` 使用原圖像素座標、原點左上。馬賽克一律墊在其他標註下面。
-    public static func draw(_ annotations: [Annotation], over image: CGImage, unit: CGFloat, in context: CGContext) {
-        for case .mosaic(let rect) in annotations {
-            drawMosaic(rect, of: image, block: mosaicBlock * unit, in: context)
-        }
-        for annotation in annotations {
+    /// `context` 使用原圖像素座標、原點左上。依陣列順序由下到上；
+    /// 多個聚光燈共用一層暗場，畫在最上面那個聚光燈的位置。
+    public static func draw(_ layers: [AnnotationLayer], over image: CGImage, unit: CGFloat, in context: CGContext) {
+        let visible = layers.filter { !$0.isHidden }
+        let spotlights = visible.compactMap { if case .spotlight(let rect) = $0.annotation { rect } else { nil } }
+        let dimmed = visible.last { if case .spotlight = $0.annotation { true } else { false } }?.id
+        let numbers = layers.stepNumbers
+        for layer in visible {
             context.saveGState()
-            switch annotation {
-            case .arrow(let start, let end, let color):
-                drawArrow(from: start, to: end, color: color.cgColor, unit: unit, in: context)
-            case .rectangle(let rect, let color):
-                context.setStrokeColor(color.cgColor)
-                context.stroke(rect, width: lineWidth * unit)
-            case .text(let string, let origin, let color):
-                drawText(string, at: origin, color: color.cgColor, size: fontSize * unit, in: context)
-            case .mosaic:
-                break
+            switch layer.annotation {
+            case .line(let nodes, let style, let hasArrow):
+                drawLine(Spline.polyline(through: nodes), style: style, hasArrow: hasArrow, unit: unit, in: context)
+            case .rectangle(let rect, let style):
+                apply(style, unit: unit, to: context)
+                context.stroke(rect)
+            case .highlight(let points, let color, let width):
+                drawHighlight(points, color: color.cgColor, width: width * unit, in: context)
+            case .step(let center, let color, let size):
+                drawStep(
+                    numbers[layer.id] ?? 0, at: center, color: color, diameter: size * unit, unit: unit, in: context)
+            case .text(let string, let origin, let style):
+                drawText(string, at: origin, style: style, unit: unit, in: context)
+            case .mosaic(let rect):
+                drawMosaic(rect, of: image, block: mosaicBlock * unit, in: context)
+            case .spotlight:
+                guard layer.id == dimmed else { break }
+                drawSpotlight(
+                    spotlights, over: CGRect(x: 0, y: 0, width: image.width, height: image.height), unit: unit,
+                    in: context)
             }
             context.restoreGState()
+        }
+    }
+
+    /// 指定字型不存在時退回系統粗體。
+    public static func font(_ style: TextStyle, size: CGFloat) -> CTFont {
+        if let family = style.fontFamily {
+            let descriptor = CTFontDescriptorCreateWithAttributes(
+                [kCTFontFamilyNameAttribute: family] as CFDictionary)
+            let font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
+            if CTFontCopyFamilyName(font) as String == family { return font }
+        }
+        return CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)!
+    }
+
+    /// 文字佔用的範圍（像素）。
+    public static func textRect(_ string: String, at origin: CGPoint, style: TextStyle, unit: CGFloat) -> CGRect {
+        let lines = textLines(string, style: style, unit: unit)
+        return CGRect(
+            origin: origin,
+            size: CGSize(width: lines.map(\.width).max() ?? 0, height: lines.reduce(0) { $0 + $1.height }))
+    }
+
+    private struct TextLine {
+        let line: CTLine
+        let width: CGFloat
+        let ascent: CGFloat
+        let height: CGFloat
+    }
+
+    /// 以換行分段；空行仍佔一行高度。
+    private static func textLines(_ string: String, style: TextStyle, unit: CGFloat) -> [TextLine] {
+        let font = font(style, size: style.size * unit)
+        return string.split(separator: "\n", omittingEmptySubsequences: false).map { part in
+            let line = textLine(String(part), color: style.color.cgColor, font: font)
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            // 中文等替代字型可能比指定字型高。
+            ascent = max(ascent, CTFontGetAscent(font))
+            descent = max(descent, CTFontGetDescent(font))
+            return TextLine(line: line, width: width, ascent: ascent, height: ascent + descent + CTFontGetLeading(font))
         }
     }
 
@@ -152,43 +203,135 @@ public enum Renderer {
         return target.makeImage()
     }
 
-    private static func drawArrow(
-        from start: CGPoint, to end: CGPoint, color: CGColor, unit: CGFloat, in context: CGContext
-    ) {
-        let length = hypot(end.x - start.x, end.y - start.y)
-        guard length >= 1 else { return }
-        let direction = CGVector(dx: (end.x - start.x) / length, dy: (end.y - start.y) / length)
-        let head = min(16 * unit, length)
-        let halfWidth = head * 0.625
-        let base = CGPoint(x: end.x - direction.dx * head, y: end.y - direction.dy * head)
-
-        context.setStrokeColor(color)
-        context.setFillColor(color)
-        context.setLineWidth(lineWidth * unit)
-        context.setLineCap(.round)
-        context.strokeLineSegments(between: [start, base])
-        context.addLines(between: [
-            end,
-            CGPoint(x: base.x - direction.dy * halfWidth, y: base.y + direction.dx * halfWidth),
-            CGPoint(x: base.x + direction.dy * halfWidth, y: base.y - direction.dx * halfWidth),
-        ])
-        context.fillPath()
+    private static func apply(_ style: LineStyle, unit: CGFloat, to context: CGContext) {
+        let width = style.width * unit
+        context.setStrokeColor(style.color.cgColor)
+        context.setFillColor(style.color.cgColor)
+        context.setLineWidth(width)
+        switch style.dash {
+        case .solid: break
+        case .dashed: context.setLineDash(phase: 0, lengths: [width * 3, width * 2])
+        case .dotted:
+            // 零長度線段加圓頭即為圓點。
+            context.setLineCap(.round)
+            context.setLineDash(phase: 0, lengths: [0.01, width * 2])
+        }
     }
 
-    private static func drawText(
-        _ string: String, at origin: CGPoint, color: CGColor, size: CGFloat, in context: CGContext
+    private static func drawLine(
+        _ path: [CGPoint], style: LineStyle, hasArrow: Bool, unit: CGFloat, in context: CGContext
     ) {
-        guard let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil) else { return }
+        guard let end = path.last else { return }
+        let length = zip(path, path.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+        guard length >= 1 else { return }
+        var shaft = path
+        var head: [CGPoint] = []
+        if hasArrow {
+            let size = min((10 + style.width * 2) * unit, length)
+            // 線身止於箭簇底部，避免從尖端凸出。
+            var remaining = size
+            while shaft.count > 1 {
+                let a = shaft[shaft.count - 2], b = shaft[shaft.count - 1]
+                let step = hypot(b.x - a.x, b.y - a.y)
+                if step > remaining {
+                    let t = remaining / step
+                    shaft[shaft.count - 1] = CGPoint(x: b.x + (a.x - b.x) * t, y: b.y + (a.y - b.y) * t)
+                    break
+                }
+                remaining -= step
+                shaft.removeLast()
+            }
+            // 箭簇方向取底部到尖端，彎曲時也貼合線的走向。
+            let base = shaft[shaft.count - 1]
+            let span = hypot(end.x - base.x, end.y - base.y)
+            if span > 0 {
+                let dx = (end.x - base.x) / span, dy = (end.y - base.y) / span
+                let tail = CGPoint(x: end.x - dx * size, y: end.y - dy * size), half = size * 0.625
+                head = [
+                    end, CGPoint(x: tail.x - dy * half, y: tail.y + dx * half),
+                    CGPoint(x: tail.x + dy * half, y: tail.y - dx * half),
+                ]
+            }
+        }
+        context.setLineCap(style.dash == .dashed ? .butt : .round)
+        context.setLineJoin(.round)
+        apply(style, unit: unit, to: context)
+        context.addLines(between: shaft)
+        context.strokePath()
+        if !head.isEmpty {
+            context.addLines(between: head)
+            context.fillPath()
+        }
+    }
+
+    /// 整筆一次描邊，重疊處不會加深。
+    private static func drawHighlight(_ points: [CGPoint], color: CGColor, width: CGFloat, in context: CGContext) {
+        guard let first = points.first else { return }
+        context.setStrokeColor(color.copy(alpha: highlightAlpha) ?? color)
+        context.setLineWidth(width)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.addLines(between: points.count > 1 ? points : [first, first])
+        context.strokePath()
+    }
+
+    private static func drawSpotlight(_ areas: [CGRect], over bounds: CGRect, unit: CGFloat, in context: CGContext) {
+        context.saveGState()
+        // 只蓋在已有內容上，視窗截圖的透明邊角維持透明。
+        context.setBlendMode(.sourceAtop)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.setBlendMode(.normal)
+        context.setFillColor(gray: 0, alpha: spotlightDim)
+        context.fill(bounds)
+        context.setBlendMode(.clear)
+        for area in areas {
+            let radius = min(6 * unit, area.width / 2, area.height / 2)
+            context.addPath(CGPath(roundedRect: area, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        }
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    private static func drawStep(
+        _ number: Int, at center: CGPoint, color: AnnotationColor, diameter: CGFloat, unit: CGFloat,
+        in context: CGContext
+    ) {
+        let circle = CGRect(origin: center, size: .zero).insetBy(dx: -diameter / 2, dy: -diameter / 2)
+        context.setFillColor(color.cgColor)
+        context.fillEllipse(in: circle)
+        context.setStrokeColor(gray: 1, alpha: 1)
+        context.setLineWidth(1.5 * unit)
+        context.strokeEllipse(in: circle.insetBy(dx: 0.75 * unit, dy: 0.75 * unit))
+
+        // 黃底配白字看不清楚。
+        let ink = CGColor(gray: color == .yellow ? 0.1 : 1, alpha: 1)
+        let size = diameter * (number < 10 ? 0.58 : 0.46)
+        let line = textLine(String(number), color: ink, font: CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)!)
+        let glyphs = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: center.x - glyphs.midX, y: center.y + glyphs.midY)
+        CTLineDraw(line, context)
+    }
+
+    private static func textLine(_ string: String, color: CGColor, font: CTFont) -> CTLine {
         let attributes: [NSAttributedString.Key: Any] = [
             .init(kCTFontAttributeName as String): font,
             .init(kCTForegroundColorAttributeName as String): color,
         ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
-        var ascent: CGFloat = 0
-        CTLineGetTypographicBounds(line, &ascent, nil, nil)
+        return CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
+    }
+
+    private static func drawText(
+        _ string: String, at origin: CGPoint, style: TextStyle, unit: CGFloat, in context: CGContext
+    ) {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.textPosition = CGPoint(x: origin.x, y: origin.y + ascent)
-        CTLineDraw(line, context)
+        var top = origin.y
+        for line in textLines(string, style: style, unit: unit) {
+            context.textPosition = CGPoint(x: origin.x, y: top + line.ascent)
+            CTLineDraw(line.line, context)
+            top += line.height
+        }
     }
 
     private static func bitmap(width: Int, height: Int, like image: CGImage, alpha: CGImageAlphaInfo) -> CGContext? {

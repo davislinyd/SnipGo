@@ -4,6 +4,25 @@ import Testing
 
 @testable import SnipGoCore
 
+// 測試用的簡寫：預設樣式的箭頭、框線與文字。
+func arrow(_ a: CGPoint, _ b: CGPoint, _ color: AnnotationColor) -> Annotation {
+    .line(points: [a, b], style: LineStyle(color: color), hasArrow: true)
+}
+func box(_ rect: CGRect, _ color: AnnotationColor = .red) -> Annotation {
+    .rectangle(rect, style: LineStyle(color: color))
+}
+func label(_ string: String, _ origin: CGPoint, _ color: AnnotationColor) -> Annotation {
+    .text(string, at: origin, style: TextStyle(color: color))
+}
+
+extension [Annotation] {
+    /// 依陣列順序由下到上疊成圖層。
+    var layers: [AnnotationLayer] { enumerated().map { AnnotationLayer(id: $0.offset + 1, annotation: $0.element) } }
+}
+extension AnnotationHistory {
+    var annotations: [Annotation] { items.map(\.annotation) }
+}
+
 struct AnnotationHistoryTests {
     let a = Annotation.mosaic(CGRect(x: 0, y: 0, width: 1, height: 1))
     let b = Annotation.mosaic(CGRect(x: 0, y: 0, width: 2, height: 2))
@@ -16,16 +35,47 @@ struct AnnotationHistoryTests {
         history.undo()
         #expect(history.items.isEmpty && !history.canUndo && history.canRedo)
         history.redo()
-        #expect(history.items == [a])
+        #expect(history.annotations == [a])
         history.redo()
-        #expect(history.items == [a, b] && !history.canRedo)
+        #expect(history.annotations == [a, b] && !history.canRedo)
     }
 
     @Test func addingDiscardsRedo() {
-        var history = AnnotationHistory(items: [a])
+        var history = AnnotationHistory(items: [a].layers)
         history.undo()
         history.add(b)
-        #expect(history.items == [b] && !history.canRedo)
+        #expect(history.annotations == [b] && !history.canRedo)
+    }
+
+    @Test func undoRestoresModificationAndRemoval() {
+        var history = AnnotationHistory()
+        history.add(a)
+        history.apply([b].layers)
+        history.apply([])
+        history.undo()
+        #expect(history.annotations == [b])
+        history.undo()
+        #expect(history.annotations == [a])
+        history.redo()
+        history.redo()
+        #expect(history.items.isEmpty && !history.canRedo)
+    }
+
+    @Test func applyingUnchangedItemsAddsNoStep() {
+        var history = AnnotationHistory()
+        history.add(a)
+        history.apply([a].layers)
+        history.undo()
+        #expect(history.items.isEmpty && !history.canUndo)
+    }
+
+    /// 再次開啟標註時仍可逐一移除舊標註。
+    @Test func existingItemsCanBeUndoneOneByOne() {
+        var history = AnnotationHistory(items: [a, b].layers)
+        history.undo()
+        #expect(history.annotations == [a])
+        history.undo()
+        #expect(history.items.isEmpty && !history.canUndo)
     }
 
     @Test func undoAndRedoOnEmptyHistoryDoNothing() {
@@ -45,11 +95,11 @@ struct AnnotationRenderingTests {
     func isWhite(_ p: [UInt8]) -> Bool { p[0] > 250 && p[1] > 250 && p[2] > 250 }
 
     func render(_ annotations: [Annotation], over image: CGImage? = nil) throws -> CGImage {
-        try #require(Renderer.annotated(image ?? white, annotations, unit: 1))
+        try #require(Renderer.annotated(image ?? white, annotations.layers, unit: 1))
     }
 
     @Test func rectangleStrokesOnlyItsEdgesAtTopLeftCoordinates() throws {
-        let image = try render([.rectangle(CGRect(x: 20, y: 10, width: 80, height: 40), color: .red)])
+        let image = try render([box(CGRect(x: 20, y: 10, width: 80, height: 40))])
         #expect(isRed(pixel(image, x: 20, y: 30)))
         #expect(isRed(pixel(image, x: 60, y: 10)))
         #expect(isWhite(pixel(image, x: 60, y: 30)))
@@ -58,7 +108,7 @@ struct AnnotationRenderingTests {
     }
 
     @Test func arrowHasShaftAndWiderHeadAtEnd() throws {
-        let image = try render([.arrow(from: CGPoint(x: 20, y: 60), to: CGPoint(x: 160, y: 60), color: .blue)])
+        let image = try render([arrow(CGPoint(x: 20, y: 60), CGPoint(x: 160, y: 60), .blue)])
         #expect(isBlue(pixel(image, x: 60, y: 60)))
         #expect(isWhite(pixel(image, x: 60, y: 66)))
         #expect(isBlue(pixel(image, x: 149, y: 65)))
@@ -67,7 +117,7 @@ struct AnnotationRenderingTests {
 
     @Test(arguments: ["ABC 123", "標註測試"])
     func textIsDrawnBelowAndRightOfItsOrigin(text: String) throws {
-        let image = try render([.text(text, at: CGPoint(x: 30, y: 40), color: .red)])
+        let image = try render([label(text, CGPoint(x: 30, y: 40), .red)])
         func inked(_ rect: CGRect) -> Int {
             var count = 0
             for y in Int(rect.minY)..<Int(rect.maxY) {
@@ -107,32 +157,24 @@ struct AnnotationRenderingTests {
         #expect(pixel(result, x: 47, y: 11)[0] >= 253)
     }
 
-    @Test func mosaicStaysBeneathShapesRegardlessOfOrder() throws {
-        let image = try render([
-            .rectangle(CGRect(x: 20, y: 20, width: 60, height: 60), color: .red),
-            .mosaic(CGRect(x: 0, y: 0, width: 120, height: 100)),
-        ])
-        #expect(isRed(pixel(image, x: 20, y: 50)))
-    }
-
     @Test func redactionAppliesMosaicOnly() throws {
         let half = makeCanvas(width: 96, height: 48) { .init(gray: $0.x < 6 ? 0 : 1, alpha: 1) }
         let image = try #require(Renderer.redacted(half, [
             .mosaic(CGRect(x: 0, y: 0, width: 24, height: 24)),
-            .rectangle(CGRect(x: 40, y: 10, width: 30, height: 20), color: .red),
-        ], unit: 1))
+            box(CGRect(x: 40, y: 10, width: 30, height: 20)),
+        ].layers, unit: 1))
         #expect(pixel(image, x: 1, y: 1)[0] > 20)
         #expect(isWhite(pixel(image, x: 40, y: 20)))
     }
 
     @Test func redactionWithoutMosaicReturnsOriginal() throws {
-        let image = Renderer.redacted(white, [.rectangle(.zero, color: .red)], unit: 1)
+        let image = Renderer.redacted(white, [box(.zero)].layers, unit: 1)
         #expect(image === white)
     }
 
     @Test func annotationsAreAppliedBeforeScaling() throws {
         let recipe = EditRecipe(
-            scale: .half, annotations: [.rectangle(CGRect(x: 40, y: 20, width: 100, height: 60), color: .red)])
+            scale: .half, layers: [box(CGRect(x: 40, y: 20, width: 100, height: 60))].layers)
         let encoded = try #require(ImageEncoder.encode(white, recipe: recipe, screenScale: 2))
         let image = try #require(decode(encoded.data)).image
         #expect(image.width == 100 && image.height == 60)
@@ -144,8 +186,14 @@ struct AnnotationRenderingTests {
     @Test func previewDrawingMatchesExport() throws {
         let annotations: [Annotation] = [
             .mosaic(CGRect(x: 10, y: 10, width: 50, height: 40)),
-            .arrow(from: CGPoint(x: 10, y: 100), to: CGPoint(x: 180, y: 20), color: .green),
-            .text("同一個 renderer", at: CGPoint(x: 60, y: 60), color: .yellow),
+            .spotlight(CGRect(x: 40, y: 10, width: 100, height: 90)),
+            arrow(CGPoint(x: 10, y: 100), CGPoint(x: 180, y: 20), .green),
+            .line(
+                points: [CGPoint(x: 10, y: 20), CGPoint(x: 80, y: 90), CGPoint(x: 190, y: 90)],
+                style: LineStyle(color: .blue, width: 5, dash: .dashed), hasArrow: false),
+            .highlight(points: [CGPoint(x: 20, y: 40), CGPoint(x: 150, y: 50)], color: .yellow, width: 14),
+            .step(at: CGPoint(x: 170, y: 60), color: .red, size: 28),
+            label("同一個\nrenderer", CGPoint(x: 60, y: 60), .yellow),
         ]
         let context = try #require(CGContext(
             data: nil, width: 200, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: white.colorSpace!,
@@ -153,7 +201,7 @@ struct AnnotationRenderingTests {
         context.translateBy(x: 0, y: 120)
         context.scaleBy(x: 1, y: -1)
         Renderer.drawImage(white, in: CGRect(x: 0, y: 0, width: 200, height: 120), context: context)
-        Renderer.draw(annotations, over: white, unit: 1, in: context)
+        Renderer.draw(annotations.layers, over: white, unit: 1, in: context)
         let preview = try #require(context.makeImage())
         let export = try render(annotations)
         #expect(preview.dataProvider?.data as Data? == export.dataProvider?.data as Data?)
@@ -165,7 +213,7 @@ struct ThumbnailTests {
     let stripes = makeCanvas(width: 800, height: 400) { .init(gray: (Int($0.x) / 4) % 2 == 0 ? 0 : 1, alpha: 1) }
 
     func thumbnail(_ annotations: [Annotation], fitting limit: CGSize) throws -> CGImage {
-        try #require(Renderer.thumbnail(stripes, annotations, unit: 1, fitting: limit))
+        try #require(Renderer.thumbnail(stripes, annotations.layers, unit: 1, fitting: limit))
     }
 
     @Test func shrinksToFitKeepingAspectRatio() throws {

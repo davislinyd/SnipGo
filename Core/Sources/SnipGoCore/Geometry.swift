@@ -1,5 +1,11 @@
 import CoreGraphics
 
+/// 原地標註畫面的版面，螢幕內座標（原點左上）。
+public struct StageLayout: Equatable, Sendable {
+    public let image: CGRect
+    public let dock: CGRect
+}
+
 public enum Geometry {
     /// 小於此距離（point）視為單擊。
     static let dragThreshold: CGFloat = 4
@@ -46,5 +52,68 @@ public enum Geometry {
         CGPoint(
             x: max(visibleFrame.maxX - size.width - margin, visibleFrame.minX),
             y: max(min(visibleFrame.minY + margin, visibleFrame.maxY - size.height), visibleFrame.minY))
+    }
+
+    /// 以 `anchor` 為圓心，把方向吸附到 `degrees` 的倍數，長度不變。
+    public static func snapped(_ point: CGPoint, around anchor: CGPoint, degrees: CGFloat = 15) -> CGPoint {
+        let dx = point.x - anchor.x, dy = point.y - anchor.y
+        let step = degrees * .pi / 180
+        let angle = (atan2(dy, dx) / step).rounded() * step
+        let length = hypot(dx, dy)
+        return CGPoint(x: anchor.x + cos(angle) * length, y: anchor.y + sin(angle) * length)
+    }
+
+    /// 側邊面板放右上角，其次左上角；兩邊都蓋到內容時回傳右上角且 `isClear` 為 false。
+    public static func sidePanel(
+        size: CGSize, avoiding obstacles: [CGRect], screen: CGSize, topInset: CGFloat
+    ) -> (frame: CGRect, isClear: Bool) {
+        let y = topInset + stageMargin
+        let candidates = [screen.width - stageMargin - size.width, stageMargin].map {
+            CGRect(origin: CGPoint(x: $0, y: y), size: size)
+        }
+        let clear = candidates.first { candidate in !obstacles.contains { $0.intersects(candidate) } }
+        return (clear ?? candidates[0], clear != nil)
+    }
+
+    private static let stageMargin: CGFloat = 16
+    private static let stageGap: CGFloat = 12
+
+    /// 影像盡量停在擷取時的原位原尺寸；筆盒放下方，其次上方，都不行才上移影像。
+    /// 放不下筆盒的大圖縮小置中。`topInset` 是選單列高度，筆盒與縮小後的影像避開它。
+    public static func stageLayout(
+        imageSize: CGSize, source: CGPoint?, dockSize: CGSize, screen: CGSize, topInset: CGFloat
+    ) -> StageLayout {
+        let margin = stageMargin, gap = stageGap
+        func dock(for image: CGRect, y: CGFloat) -> CGRect {
+            let x = min(max(image.midX - dockSize.width / 2, margin), screen.width - margin - dockSize.width)
+            return CGRect(origin: CGPoint(x: x, y: y), size: dockSize)
+        }
+        let lowestDockY = screen.height - margin - dockSize.height
+
+        if imageSize.width > screen.width || imageSize.height > lowestDockY - gap {
+            let top = topInset + margin
+            let image = fitRect(
+                imageSize,
+                in: CGRect(x: margin, y: top, width: screen.width - margin * 2, height: lowestDockY - gap - top),
+                maxScale: 1)
+            return StageLayout(image: image, dock: dock(for: image, y: image.maxY + gap))
+        }
+
+        let wanted = source ?? CGPoint(
+            x: (screen.width - imageSize.width) / 2, y: (screen.height - imageSize.height) / 2)
+        var image = CGRect(
+            origin: CGPoint(
+                x: min(max(wanted.x, 0), screen.width - imageSize.width),
+                y: min(max(wanted.y, 0), screen.height - imageSize.height)),
+            size: imageSize)
+        if image.maxY + gap <= lowestDockY {
+            return StageLayout(image: image, dock: dock(for: image, y: image.maxY + gap))
+        }
+        let above = image.minY - gap - dockSize.height
+        if above >= topInset + margin {
+            return StageLayout(image: image, dock: dock(for: image, y: above))
+        }
+        image.origin.y = lowestDockY - gap - image.height
+        return StageLayout(image: image, dock: dock(for: image, y: lowestDockY))
     }
 }

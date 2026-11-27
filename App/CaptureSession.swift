@@ -8,7 +8,7 @@ struct SessionStatus: Equatable {
     let message: String
 }
 
-/// 一張截圖的原圖與目前輸出設定。由 Speed Dial 或標註視窗持有，兩者都關閉時釋放。
+/// 一張截圖的原圖與目前輸出設定。由 Speed Dial 或標註畫面持有，兩者都關閉時釋放。
 @Observable
 final class CaptureSession {
     /// 縮圖的像素上限。
@@ -22,11 +22,14 @@ final class CaptureSession {
 
     let original: CGImage
     let screenScale: CGFloat
+    /// 擷取時影像左上角在螢幕上的位置（CG 全域座標，point）。
+    let sourceOrigin: CGPoint?
     private let clipboard: ClipboardWriter
 
-    init(original: CGImage, screenScale: CGFloat, clipboard: ClipboardWriter) {
+    init(original: CGImage, screenScale: CGFloat, sourceOrigin: CGPoint?, clipboard: ClipboardWriter) {
         self.original = original
         self.screenScale = screenScale
+        self.sourceOrigin = sourceOrigin
         self.clipboard = clipboard
         refreshThumbnail()
     }
@@ -51,14 +54,14 @@ final class CaptureSession {
     }
 
     /// 套用標註並寫入剪貼簿；寫入失敗時保留原本的標註。
-    func apply(_ annotations: [Annotation]) async throws {
-        let previous = recipe.annotations
-        recipe.annotations = annotations
+    func apply(_ layers: [AnnotationLayer]) async throws {
+        let previous = recipe.layers
+        recipe.layers = layers
         refreshThumbnail()
         do {
             try await copy()
         } catch {
-            recipe.annotations = previous
+            recipe.layers = previous
             refreshThumbnail()
             throw error
         }
@@ -82,12 +85,12 @@ final class CaptureSession {
         isRecognizing = true
         status = SessionStatus(kind: .progress, message: "辨識中…")
         let started = ContinuousClock.now
-        let annotations = recipe.annotations
+        let layers = recipe.layers
         Task {
             defer { isRecognizing = false }
             do {
                 // 套用失敗就中止，不可退回未遮蔽的原圖。
-                guard let image = Renderer.redacted(original, annotations, unit: screenScale)
+                guard let image = Renderer.redacted(original, layers, unit: screenScale)
                 else { throw CaptureError.noImage }
                 guard let text = try await clipboard.writeText({ try await TextRecognizer.recognize(image) })
                 else { return }
@@ -108,11 +111,11 @@ final class CaptureSession {
     private func refreshThumbnail() {
         // 先清掉，避免剛加上馬賽克時仍顯示舊的未遮蔽縮圖。
         thumbnail = nil
-        let annotations = recipe.annotations
+        let layers = recipe.layers
         Task {
             let image = await Renderer.thumbnailInBackground(
-                original, annotations, unit: screenScale, fitting: Self.thumbnailLimit)
-            if annotations == recipe.annotations { thumbnail = image }
+                original, layers, unit: screenScale, fitting: Self.thumbnailLimit)
+            if layers == recipe.layers { thumbnail = image }
         }
     }
 

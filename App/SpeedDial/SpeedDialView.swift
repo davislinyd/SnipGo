@@ -109,7 +109,7 @@ private struct SegmentGroup<Content: View>: View {
 }
 
 /// 分段選項。不用系統 segmented 控制項：面板不會成為 key，系統控制項會呈現停用外觀。
-struct OptionButton: View {
+private struct OptionButton: View {
     private let title: String
     private let isSelected: Bool
     private let action: () -> Void

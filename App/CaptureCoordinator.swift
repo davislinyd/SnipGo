@@ -57,7 +57,7 @@ final class CaptureCoordinator {
                 let snapshot = try await ScreenCaptureService.captureDisplay(
                     screen, content: content, excluding: excluded)
                 isCapturing = false
-                await deliver(snapshot.image, scale: snapshot.scale, since: started)
+                await deliver(snapshot.image, scale: snapshot.scale, at: snapshot.bounds.origin, since: started)
             } catch {
                 isCapturing = false
                 fail(error)
@@ -73,7 +73,10 @@ final class CaptureCoordinator {
             break
         case .region(let snapshot, let pixelRect):
             guard let image = snapshot.image.cropping(to: pixelRect) else { return fail(CaptureError.noImage) }
-            Task { await deliver(image, scale: snapshot.scale, since: started) }
+            let origin = CGPoint(
+                x: snapshot.bounds.minX + pixelRect.minX / snapshot.scale,
+                y: snapshot.bounds.minY + pixelRect.minY / snapshot.scale)
+            Task { await deliver(image, scale: snapshot.scale, at: origin, since: started) }
         case .window(let snapshot, let window):
             Task {
                 do {
@@ -82,11 +85,11 @@ final class CaptureCoordinator {
                     let waited = started.elapsedMS
                     let (image, scale) = try await ScreenCaptureService.captureWindow(id: window.id, content: content)
                     Log.app.notice("window: waited=\(waited, privacy: .public)ms captured=\(started.elapsedMS, privacy: .public)ms")
-                    await deliver(image, scale: scale, since: started)
+                    await deliver(image, scale: scale, at: window.frame.origin, since: started)
                 } catch {
                     Log.app.error("window capture failed, using frozen frame: \(error.localizedDescription, privacy: .public)")
                     guard let image = snapshot.crop(window.frame) else { return fail(error) }
-                    await deliver(image, scale: snapshot.scale, since: started)
+                    await deliver(image, scale: snapshot.scale, at: window.frame.origin, since: started)
                 }
             }
         }
@@ -94,6 +97,11 @@ final class CaptureCoordinator {
 
     private func begin() -> Bool {
         guard !isCapturing else { return false }
+        // 暗場蓋住螢幕，此時再截只會截到編輯畫面。
+        guard !editor.isActive else {
+            NSSound.beep()
+            return false
+        }
         guard PermissionGate.isGranted else {
             PermissionGate.showGuide()
             return false
@@ -102,8 +110,10 @@ final class CaptureCoordinator {
         return true
     }
 
-    private func deliver(_ image: CGImage, scale: CGFloat, since started: ContinuousClock.Instant) async {
-        let session = CaptureSession(original: image, screenScale: scale, clipboard: clipboard)
+    private func deliver(
+        _ image: CGImage, scale: CGFloat, at origin: CGPoint, since started: ContinuousClock.Instant
+    ) async {
+        let session = CaptureSession(original: image, screenScale: scale, sourceOrigin: origin, clipboard: clipboard)
         do {
             guard let encoded = try await session.copy() else { return }
             Log.app.notice("clipboard: \(encoded.width, privacy: .public)x\(encoded.height, privacy: .public) bytes=\(encoded.data.count, privacy: .public) elapsed=\(started.elapsedMS, privacy: .public)ms")

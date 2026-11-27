@@ -1,0 +1,469 @@
+import AppKit
+import SnipGoCore
+import SwiftUI
+
+/// 選項視窗加像素筆盒。大小固定，切換工具時版面不跳動。
+struct ToolDock: View {
+    private static let slotWidth: CGFloat = 26 * pixelUnit
+    /// 選取的道具升起的高度。
+    private static let lift: CGFloat = 6 * pixelUnit
+    private static let lipHeight: CGFloat = 12 * pixelUnit
+    private static let boxHeight: CGFloat = 17 * pixelUnit
+
+    let model: EditorModel
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onFinishText: () -> Void
+    let onToggleLayers: () -> Void
+    let onDiscard: () -> Void
+    let onCommit: () -> Void
+
+    var body: some View {
+        VStack(spacing: 2 * pixelUnit) {
+            optionBar
+            penBox
+        }
+        .padding(4 * pixelUnit)
+        .fixedSize()
+    }
+
+    /// 依目前工具或選取中的標註顯示可調整的項目。
+    private var optionBar: some View {
+        HStack(spacing: 5 * pixelUnit) {
+            if !model.status.isEmpty {
+                PixelText(string: model.status, color: Color(hex: 0xffdc66))
+            } else {
+                options(for: model.activeKind)
+            }
+        }
+        .padding(.horizontal, 6 * pixelUnit)
+        .frame(height: 17 * pixelUnit)
+        .background { PixelWindow() }
+    }
+
+    @ViewBuilder
+    private func options(for kind: AnnotationTool) -> some View {
+        if kind.hasColor {
+            HStack(spacing: pixelUnit) {
+                ForEach(AnnotationColor.allCases, id: \.self) { color in
+                    swatch(color)
+                }
+            }
+        }
+        switch kind {
+        case .arrow, .line, .rectangle:
+            slider("粗細", \.width, 1...24)
+            HStack(spacing: pixelUnit) {
+                ForEach(LineDash.allCases, id: \.self) { dash in
+                    choice(dash.title, isSelected: model.style.dash == dash, rows: dash.icon) {
+                        model.restyle { $0.dash = dash }
+                    }
+                }
+            }
+        case .highlight: slider("粗細", \.width, 8...40)
+        case .step: slider("大小", \.size, 18...64)
+        case .text:
+            fontButton
+            slider("字級", \.size, 12...96)
+        case .spotlight: PixelText(string: "拖曳框出要打亮的範圍")
+        case .mosaic: PixelText(string: "拖曳框出要遮蔽的範圍")
+        case .select: PixelText(string: "點選標註即可移動或修改")
+        }
+    }
+
+    private func swatch(_ color: AnnotationColor) -> some View {
+        choice(
+            color.title, isSelected: model.style.color == color, rows: Self.gem,
+            palette: PixelPalette(accent: Color(cgColor: color.cgColor))
+        ) {
+            model.restyle { $0.color = color }
+        }
+    }
+
+    /// 單選圖示；選取時加白色像素框。
+    private func choice(
+        _ title: String, isSelected: Bool, rows: [String], palette: PixelPalette = PixelPalette(),
+        _ perform: @escaping () -> Void
+    ) -> some View {
+        Button(action: perform) {
+            PixelSprite(rows: rows, palette: palette)
+                .frame(width: 9 * pixelUnit, height: 9 * pixelUnit)
+                .background { if isSelected { PixelFrame() } }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func slider(
+        _ title: String, _ keyPath: WritableKeyPath<ToolStyle, CGFloat>, _ range: ClosedRange<CGFloat>
+    ) -> some View {
+        PixelSlider(title: title, value: model.style[keyPath: keyPath], range: range) { value, isFinal in
+            model.restyle(isFinal: isFinal) { $0[keyPath: keyPath] = value }
+        }
+    }
+
+    private var fontButton: some View {
+        let family = model.style.fontFamily
+        let name = family.map(FontMenu.displayName) ?? FontMenu.systemName
+        return Button {
+            FontMenu.show(current: family) { chosen in model.restyle { $0.fontFamily = chosen } }
+        } label: {
+            PixelText(string: (name.count > 10 ? name.prefix(9) + "…" : name) + " ▼")
+                .padding(.horizontal, 3 * pixelUnit)
+                .frame(height: 11 * pixelUnit)
+                .background { PixelFrame() }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help("字型")
+        .accessibilityLabel("字型")
+        .accessibilityValue(name)
+    }
+
+    private var penBox: some View {
+        HStack(alignment: .bottom, spacing: 3 * pixelUnit) {
+            pens
+            HStack(spacing: pixelUnit) {
+                action("圖層", Self.layersIcon, isProminent: model.showsLayers, onToggleLayers)
+                    .accessibilityAddTraits(model.showsLayers ? .isSelected : [])
+                action("復原", Self.undoIcon, "⌘Z", onUndo).disabled(!model.history.canUndo)
+                action("重做", Self.undoIcon.map { String($0.reversed()) }, "⌘⇧Z", onRedo)
+                    .disabled(!model.history.canRedo)
+                action("放棄", Self.closeIcon, "⌘W", onDiscard)
+                action("複製", Self.checkIcon, "Return", isProminent: true, onCommit)
+            }
+            .frame(height: Self.boxHeight)
+        }
+        .padding(.horizontal, 4 * pixelUnit)
+        .padding(.bottom, 2 * pixelUnit)
+        .background(alignment: .bottom) {
+            PixelWood(isBack: true)
+                .frame(height: Self.boxHeight + 2 * pixelUnit)
+                // HD-2D 的柔和景深陰影，襯托銳利像素。
+                .shadow(color: .black.opacity(0.6), radius: 16, y: 10)
+        }
+    }
+
+    private var pens: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(AnnotationTool.allCases, id: \.self) { tool in
+                pen(tool)
+            }
+        }
+        // 前緣蓋住道具下段，看起來插在盒裡；點擊仍落在道具上。
+        .overlay(alignment: .bottom) {
+            ZStack {
+                PixelWood().overlay { Self.lamplight }
+                HStack(spacing: 0) {
+                    ForEach(AnnotationTool.allCases, id: \.self) { tool in
+                        label(tool).frame(width: Self.slotWidth)
+                    }
+                }
+            }
+            .frame(height: Self.lipHeight)
+            .padding(.horizontal, -2 * pixelUnit)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func label(_ tool: AnnotationTool) -> some View {
+        let isSelected = model.tool == tool
+        return HStack(spacing: pixelUnit) {
+            if isSelected { PixelSprite(rows: Self.cursor, unit: 2) }
+            PixelText(string: tool.title, color: Color(hex: isSelected ? 0xffdc66 : 0xfdf6e3))
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func pen(_ tool: AnnotationTool) -> some View {
+        let isSelected = model.tool == tool
+        let accent = accent(of: tool)
+        return Button {
+            onFinishText()
+            model.tool = tool
+        } label: {
+            PenView(tool: tool, accent: isSelected ? accent : nil)
+                .brightness(isSelected ? 0 : -0.08)
+                .background { if isSelected { Glow(color: accent) } }
+                .overlay { if isSelected { Sparkles() } }
+                .offset(y: isSelected ? -Self.lift : 0)
+                .frame(width: Self.slotWidth, height: PenView.size.height + Self.lift, alignment: .bottom)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isSelected)
+        .help(tool.title)
+        .accessibilityLabel(tool.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func accent(of tool: AnnotationTool) -> Color {
+        // 沒有顏色的工具以固定光色表示。
+        switch tool {
+        case .select: Color(hex: 0xffdc66)
+        case .spotlight: Color(hex: 0xffb84d)
+        case .mosaic: Color(hex: 0x9fd8ff)
+        default:
+            Color(cgColor: (model.activeKind == tool ? model.style : model.style(of: tool)).color.cgColor)
+        }
+    }
+
+    private func action(
+        _ title: String, _ icon: [String], _ shortcut: String? = nil, isProminent: Bool = false,
+        _ perform: @escaping () -> Void
+    ) -> some View {
+        Button(action: perform) { PixelSprite(rows: icon) }
+            .buttonStyle(PixelButtonStyle(isProminent: isProminent))
+            .help(shortcut.map { "\(title)（\($0)）" } ?? title)
+            .accessibilityLabel(title)
+    }
+
+    /// 上方暖光、下方壓暗。
+    private static var lamplight: some View {
+        LinearGradient(
+            colors: [Color(hex: 0xffc978).opacity(0.5), .clear, .black.opacity(0.45)],
+            startPoint: .top, endPoint: .bottom)
+            .blendMode(.softLight)
+    }
+
+    static let gem = [
+        ".........",
+        "...kkk...",
+        "..khhak..",
+        ".khwaaak.",
+        ".khaaask.",
+        ".kaaassk.",
+        "..kassk..",
+        "...kkk...",
+        ".........",
+    ]
+    private static let cursor = ["w...", "ww..", "www.", "wwww", "www.", "ww..", "w..."]
+    private static let layersIcon = [
+        "wwwww..",
+        "w...w..",
+        "w.wwwww",
+        "w.w...w",
+        "www...w",
+        "..w...w",
+        "..wwwww",
+    ]
+    private static let undoIcon = [
+        "..w....",
+        ".ww....",
+        "wwwwww.",
+        ".ww..ww",
+        "..w...w",
+        ".....ww",
+        "..wwww.",
+    ]
+    static let closeIcon = [
+        "w.....w",
+        "ww...ww",
+        ".ww.ww.",
+        "..www..",
+        ".ww.ww.",
+        "ww...ww",
+        "w.....w",
+    ]
+    private static let checkIcon = [
+        ".......",
+        "......w",
+        ".....ww",
+        "w...ww.",
+        "ww.ww..",
+        ".www...",
+        "..w....",
+    ]
+}
+
+/// 單層像素框，用於選取狀態與下拉按鈕。
+struct PixelFrame: View {
+    var body: some View {
+        ZStack {
+            PixelRectShape(notch: 1).fill(Color(hex: 0xfdf6e3))
+            PixelRectShape(notch: 1).fill(Color(hex: 0x1b1226)).padding(pixelUnit)
+        }
+    }
+}
+
+/// 像素滑桿：拖曳中即時預覽，放開才成為一個復原步驟。
+private struct PixelSlider: View {
+    private static let width = 40 * pixelUnit
+
+    let title: String
+    let value: CGFloat
+    let range: ClosedRange<CGFloat>
+    let onChange: (CGFloat, Bool) -> Void
+
+    var body: some View {
+        let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        let knob = (fraction * (Self.width - 3 * pixelUnit) / pixelUnit).rounded() * pixelUnit
+        HStack(spacing: 2 * pixelUnit) {
+            PixelText(string: title).accessibilityHidden(true)
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color(hex: 0x454d68)).frame(height: 2 * pixelUnit)
+                Rectangle().fill(Color(hex: 0xffdc66)).frame(width: knob, height: 2 * pixelUnit)
+                PixelFrame()
+                    .frame(width: 3 * pixelUnit, height: 9 * pixelUnit)
+                    .offset(x: knob)
+            }
+            .frame(width: Self.width, height: 11 * pixelUnit)
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { onChange(value(at: $0.location.x), false) }
+                .onEnded { onChange(value(at: $0.location.x), true) })
+            .help(title)
+            .accessibilityElement()
+            .accessibilityLabel(title)
+            .accessibilityValue("\(Int(value))")
+            PixelText(string: "\(Int(value))")
+                .frame(width: 8 * pixelUnit, alignment: .leading)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func value(at x: CGFloat) -> CGFloat {
+        let fraction = min(max(x / Self.width, 0), 1)
+        return (range.lowerBound + fraction * (range.upperBound - range.lowerBound)).rounded()
+    }
+}
+
+/// 系統的下拉選單，列出本機字型。
+private final class FontMenu: NSObject {
+    static let systemName = "系統字型"
+    private let onChoose: (String?) -> Void
+
+    private init(onChoose: @escaping (String?) -> Void) {
+        self.onChoose = onChoose
+    }
+
+    static func displayName(_ family: String) -> String {
+        NSFontManager.shared.localizedName(forFamily: family, face: nil)
+    }
+
+    static func show(current: String?, onChoose: @escaping (String?) -> Void) {
+        let target = FontMenu(onChoose: onChoose)
+        let menu = NSMenu()
+        let families: [String?] = [nil] + NSFontManager.shared.availableFontFamilies
+        for family in families {
+            let item = NSMenuItem(
+                title: family.map(displayName) ?? systemName, action: #selector(choose(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = family
+            item.state = family == current ? .on : .off
+            menu.addItem(item)
+        }
+        // 顯示期間阻塞，`target` 因此存活到選完。
+        withExtendedLifetime(target) {
+            _ = menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+        onChoose(item.representedObject as? String)
+    }
+}
+
+/// 小型像素視窗按鈕；按下時下沉一格。
+private struct PixelButtonStyle: ButtonStyle {
+    let isProminent: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 15 * pixelUnit, height: 15 * pixelUnit)
+            .background {
+                if isProminent {
+                    PixelWindow(fill: [Color(hex: 0xe8a52f), Color(hex: 0x9a5414)])
+                } else {
+                    PixelWindow()
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.4)
+            .offset(y: configuration.isPressed ? pixelUnit : 0)
+            .contentShape(.rect)
+    }
+}
+
+/// 選取道具背後的光暈。
+private struct Glow: View {
+    let color: Color
+
+    var body: some View {
+        Ellipse()
+            .fill(RadialGradient(colors: [color.opacity(0.75), .clear], center: .center, startRadius: 0, endRadius: 46))
+            .frame(width: 92, height: 120)
+            .offset(y: -18)
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+    }
+}
+
+/// 選取道具周圍閃爍的星點。
+private struct Sparkles: View {
+    /// (x, y, 相位)，座標以像素格計、相對道具左上角。
+    private static let stars: [(Int, Int, Int)] = [(-2, 5, 0), (15, 2, 3), (17, 15, 5), (-3, 19, 2), (13, -3, 6)]
+    private static let frames = 8
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.16)) { timeline in
+            let tick = reduceMotion ? 0 : Int(timeline.date.timeIntervalSinceReferenceDate / 0.16)
+            Canvas { context, _ in
+                for (x, y, phase) in Self.stars {
+                    // 每顆星依序：熄滅 → 點 → 十字 → 點。
+                    let stage = (tick + phase) % Self.frames
+                    guard stage < 3 else { continue }
+                    let u = pixelUnit
+                    let center = CGPoint(x: CGFloat(x + 4) * u, y: CGFloat(y + 4) * u)
+                    var cells = [(0, 0)]
+                    if stage == 1 { cells += [(-1, 0), (1, 0), (0, -1), (0, 1)] }
+                    for (dx, dy) in cells {
+                        context.fill(
+                            Path(CGRect(x: center.x + CGFloat(dx) * u, y: center.y + CGFloat(dy) * u, width: u, height: u)),
+                            with: .color(Color(hex: 0xfff6c8)))
+                    }
+                }
+            }
+            .padding(-4 * pixelUnit)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private extension LineDash {
+    var title: String {
+        switch self {
+        case .solid: "實線"
+        case .dashed: "虛線"
+        case .dotted: "點線"
+        }
+    }
+
+    var icon: [String] {
+        let middle = switch self {
+        case .solid: "yyyyyyy"
+        case .dashed: "yyy.yyy"
+        case .dotted: "y.y.y.y"
+        }
+        let blank = "......."
+        // 點線只有一列才看得出是圓點。
+        return [blank, blank, blank, middle, self == .dotted ? blank : middle, blank, blank]
+    }
+}
+
+private extension AnnotationColor {
+    var title: String {
+        switch self {
+        case .red: "紅色"
+        case .yellow: "黃色"
+        case .green: "綠色"
+        case .blue: "藍色"
+        }
+    }
+}

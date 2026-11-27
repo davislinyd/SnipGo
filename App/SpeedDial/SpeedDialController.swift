@@ -108,6 +108,6 @@ private final class SpeedDialPanel: NSPanel {
     override var canBecomeKey: Bool { false }
 }
 
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

@@ -1,9 +1,12 @@
 import AppKit
 import Carbon.HIToolbox
 import SnipGoCore
+import SwiftUI
 
-/// 遮罩、十字線與選取框。座標原點在左上，與影像一致。
+/// 遮罩、十字線、選取框與尺寸標籤。座標原點在左上，與影像一致。
 final class SelectionView: NSView {
+    private static let windowRadius: CGFloat = 12
+
     private let snapshot: DisplaySnapshot
     private let windows: [WindowInfo]
     private let onFinish: (SelectionResult) -> Void
@@ -11,6 +14,11 @@ final class SelectionView: NSView {
     private var cursor: CGPoint?
     private var dragStart: CGPoint?
     private var isDragging = false
+    private lazy var badge: SizeBadge = {
+        let badge = SizeBadge(rootView: BadgeLabel(text: ""))
+        addSubview(badge)
+        return badge
+    }()
 
     init(snapshot: DisplaySnapshot, windows: [WindowInfo], onFinish: @escaping (SelectionResult) -> Void) {
         self.snapshot = snapshot
@@ -30,7 +38,7 @@ final class SelectionView: NSView {
     func syncCursor() {
         guard let window else { return }
         cursor = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        needsDisplay = true
+        refresh()
     }
 
     override func updateTrackingAreas() {
@@ -50,7 +58,7 @@ final class SelectionView: NSView {
     override func mouseExited(with event: NSEvent) {
         guard dragStart == nil else { return }
         cursor = nil
-        needsDisplay = true
+        refresh()
     }
 
     override func mouseMoved(with event: NSEvent) { track(event) }
@@ -63,7 +71,10 @@ final class SelectionView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         track(event)
-        if let dragStart, let cursor, Geometry.isDrag(from: dragStart, to: cursor) { isDragging = true }
+        if let dragStart, let cursor, !isDragging, Geometry.isDrag(from: dragStart, to: cursor) {
+            isDragging = true
+            refresh()
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -91,34 +102,68 @@ final class SelectionView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let selection = selectionToHighlight()
+        // 拖出的區域是直角細框；hover 的視窗是圓角淡填色。
+        let radius = isDragging ? 0 : Self.windowRadius
+        let outline = selection.map { NSBezierPath(roundedRect: $0, xRadius: radius, yRadius: radius) }
 
         let dim = NSBezierPath(rect: bounds)
-        if let selection { dim.appendRect(selection) }
+        if let outline { dim.append(outline) }
         dim.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.3).setFill()
         dim.fill()
 
-        if let selection {
-            NSColor.controlAccentColor.setStroke()
-            let border = NSBezierPath(rect: selection)
-            border.lineWidth = 2
-            border.stroke()
+        if let selection, let outline {
+            if isDragging {
+                // 框在選取範圍外側，不蓋住要擷取的像素。
+                NSColor.black.withAlphaComponent(0.55).setStroke()
+                NSBezierPath(rect: selection.insetBy(dx: -1.5, dy: -1.5)).stroke()
+                NSColor.white.setStroke()
+                NSBezierPath(rect: selection.insetBy(dx: -0.5, dy: -0.5)).stroke()
+            } else {
+                NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+                outline.fill()
+                NSColor.controlAccentColor.setStroke()
+                outline.lineWidth = 2
+                outline.stroke()
+            }
         }
 
         guard let cursor else { return }
-        NSColor.white.withAlphaComponent(0.8).setFill()
-        NSRect(x: 0, y: cursor.y, width: bounds.width, height: 1).fill(using: .sourceOver)
-        NSRect(x: cursor.x, y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
-
-        if isDragging, let selection {
-            drawSizeLabel(for: selection, at: cursor)
+        // 深色描邊讓十字線在淺色背景上也看得見。
+        for (color, width) in [(NSColor.black.withAlphaComponent(0.4), 3.0), (.white.withAlphaComponent(0.9), 1.0)] {
+            color.setFill()
+            let inset = (width - 1) / 2
+            NSRect(x: 0, y: cursor.y - inset, width: bounds.width, height: width).fill(using: .sourceOver)
+            NSRect(x: cursor.x - inset, y: 0, width: width, height: bounds.height).fill(using: .sourceOver)
         }
     }
 
     private func track(_ event: NSEvent) {
         cursor = convert(event.locationInWindow, from: nil)
         NSCursor.crosshair.set()
+        refresh()
+    }
+
+    private func refresh() {
         needsDisplay = true
+        updateBadge()
+    }
+
+    /// 拖曳時顯示選取範圍、hover 時顯示視窗的像素尺寸。
+    private func updateBadge() {
+        guard let cursor, let size = isDragging ? selectionToHighlight()?.size : windowUnder(cursor)?.frame.size
+        else {
+            badge.isHidden = true
+            return
+        }
+        badge.rootView = BadgeLabel(
+            text: "\(Int((size.width * snapshot.scale).rounded())) × \(Int((size.height * snapshot.scale).rounded()))")
+        let fitting = badge.fittingSize
+        var origin = CGPoint(x: cursor.x + 14, y: cursor.y + 14)
+        if origin.x + fitting.width > bounds.maxX { origin.x = cursor.x - fitting.width - 14 }
+        if origin.y + fitting.height > bounds.maxY { origin.y = cursor.y - fitting.height - 14 }
+        badge.frame = CGRect(origin: origin, size: fitting)
+        badge.isHidden = false
     }
 
     private func selectionToHighlight() -> CGRect? {
@@ -134,22 +179,23 @@ final class SelectionView: NSView {
         WindowHitTest.topmost(
             at: CGPoint(x: point.x + snapshot.bounds.minX, y: point.y + snapshot.bounds.minY), in: windows)
     }
+}
 
-    private func drawSizeLabel(for selection: CGRect, at point: CGPoint) {
-        let text = "\(Int((selection.width * snapshot.scale).rounded())) × \(Int((selection.height * snapshot.scale).rounded()))"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ]
-        let size = text.size(withAttributes: attributes)
-        var origin = CGPoint(x: point.x + 12, y: point.y + 12)
-        if origin.x + size.width + 8 > bounds.maxX { origin.x = point.x - size.width - 20 }
-        if origin.y + size.height + 4 > bounds.maxY { origin.y = point.y - size.height - 16 }
-        NSColor.black.withAlphaComponent(0.75).setFill()
-        NSBezierPath(
-            roundedRect: NSRect(x: origin.x, y: origin.y, width: size.width + 8, height: size.height + 4),
-            xRadius: 4, yRadius: 4
-        ).fill()
-        text.draw(at: CGPoint(x: origin.x + 4, y: origin.y + 2), withAttributes: attributes)
+private struct BadgeLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            // 背景明暗不定，染深色讓白字可讀。
+            .glassEffect(.regular.tint(.black.opacity(0.55)), in: .capsule)
     }
+}
+
+private final class SizeBadge: NSHostingView<BadgeLabel> {
+    /// 滑鼠事件仍交給框選畫面。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
