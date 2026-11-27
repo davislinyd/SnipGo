@@ -1,0 +1,161 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import SnipGoCore
+
+struct AnnotationHistoryTests {
+    let a = Annotation.mosaic(CGRect(x: 0, y: 0, width: 1, height: 1))
+    let b = Annotation.mosaic(CGRect(x: 0, y: 0, width: 2, height: 2))
+
+    @Test func undoAndRedoRestoreInOrder() {
+        var history = AnnotationHistory()
+        history.add(a)
+        history.add(b)
+        history.undo()
+        history.undo()
+        #expect(history.items.isEmpty && !history.canUndo && history.canRedo)
+        history.redo()
+        #expect(history.items == [a])
+        history.redo()
+        #expect(history.items == [a, b] && !history.canRedo)
+    }
+
+    @Test func addingDiscardsRedo() {
+        var history = AnnotationHistory(items: [a])
+        history.undo()
+        history.add(b)
+        #expect(history.items == [b] && !history.canRedo)
+    }
+
+    @Test func undoAndRedoOnEmptyHistoryDoNothing() {
+        var history = AnnotationHistory()
+        history.undo()
+        history.redo()
+        #expect(history.items.isEmpty)
+    }
+}
+
+/// 座標原點在左上；unit = 1 時線寬 3px、馬賽克格 12px、字級 18px。
+struct AnnotationRenderingTests {
+    let white = makeCanvas(width: 200, height: 120) { _ in .init(gray: 1, alpha: 1) }
+
+    func isRed(_ p: [UInt8]) -> Bool { p[0] > 200 && p[1] < 110 && p[2] < 110 }
+    func isBlue(_ p: [UInt8]) -> Bool { p[2] > 200 && p[0] < 110 }
+    func isWhite(_ p: [UInt8]) -> Bool { p[0] > 250 && p[1] > 250 && p[2] > 250 }
+
+    func render(_ annotations: [Annotation], over image: CGImage? = nil) throws -> CGImage {
+        try #require(Renderer.annotated(image ?? white, annotations, unit: 1))
+    }
+
+    @Test func rectangleStrokesOnlyItsEdgesAtTopLeftCoordinates() throws {
+        let image = try render([.rectangle(CGRect(x: 20, y: 10, width: 80, height: 40), color: .red)])
+        #expect(isRed(pixel(image, x: 20, y: 30)))
+        #expect(isRed(pixel(image, x: 60, y: 10)))
+        #expect(isWhite(pixel(image, x: 60, y: 30)))
+        // 若上下顛倒，矩形會出現在下方。
+        #expect(isWhite(pixel(image, x: 20, y: 90)))
+    }
+
+    @Test func arrowHasShaftAndWiderHeadAtEnd() throws {
+        let image = try render([.arrow(from: CGPoint(x: 20, y: 60), to: CGPoint(x: 160, y: 60), color: .blue)])
+        #expect(isBlue(pixel(image, x: 60, y: 60)))
+        #expect(isWhite(pixel(image, x: 60, y: 66)))
+        #expect(isBlue(pixel(image, x: 149, y: 65)))
+        #expect(isWhite(pixel(image, x: 175, y: 60)))
+    }
+
+    @Test(arguments: ["ABC 123", "標註測試"])
+    func textIsDrawnBelowAndRightOfItsOrigin(text: String) throws {
+        let image = try render([.text(text, at: CGPoint(x: 30, y: 40), color: .red)])
+        func inked(_ rect: CGRect) -> Int {
+            var count = 0
+            for y in Int(rect.minY)..<Int(rect.maxY) {
+                for x in Int(rect.minX)..<Int(rect.maxX) where !isWhite(pixel(image, x: x, y: y)) { count += 1 }
+            }
+            return count
+        }
+        #expect(inked(CGRect(x: 30, y: 40, width: 90, height: 24)) > 50)
+        #expect(inked(CGRect(x: 0, y: 0, width: 200, height: 38)) == 0)
+        #expect(inked(CGRect(x: 0, y: 70, width: 200, height: 50)) == 0)
+    }
+
+    @Test func mosaicAveragesEachBlockAndLeavesTheRestUntouched() throws {
+        // 2px 黑白棋盤格。
+        let checker = makeCanvas(width: 96, height: 96) { point in
+            .init(gray: (Int(point.x) / 2 + Int(point.y) / 2) % 2 == 0 ? 0 : 1, alpha: 1)
+        }
+        let image = try render([.mosaic(CGRect(x: 0, y: 0, width: 48, height: 48))], over: checker)
+        let first = pixel(image, x: 1, y: 1)
+        // 同一格內顏色一致，且是平均後的中間色（原始細節不可辨）。
+        #expect(pixel(image, x: 10, y: 10) == first && pixel(image, x: 4, y: 7) == first)
+        #expect(first[0] > 80 && first[0] < 200)
+        #expect([UInt8(0), 255].contains(pixel(image, x: 80, y: 80)[0]))
+    }
+
+    /// 每格只能是自己範圍內像素的平均：不取樣到鄰格，邊緣像素也不加權。
+    @Test func mosaicBlockIsExactMeanOfItsOwnPixels() throws {
+        // x = 0 黑、1..<12 白、12..<24 黑、24..<48 白。
+        let image = makeCanvas(width: 48, height: 12) { point in
+            .init(gray: point.x == 0 || (12..<24).contains(point.x) ? 0 : 1, alpha: 1)
+        }
+        let result = try render([.mosaic(CGRect(x: 0, y: 0, width: 48, height: 12))], over: image)
+        let mean = pixel(image, x: 0, y: 0)[0] == 0 ? 255 * 11 / 12 : 0
+        #expect(abs(Int(pixel(result, x: 0, y: 5)[0]) - mean) <= 2)
+        #expect(pixel(result, x: 18, y: 5)[0] <= 2)
+        #expect(pixel(result, x: 30, y: 5)[0] >= 253)
+        #expect(pixel(result, x: 47, y: 11)[0] >= 253)
+    }
+
+    @Test func mosaicStaysBeneathShapesRegardlessOfOrder() throws {
+        let image = try render([
+            .rectangle(CGRect(x: 20, y: 20, width: 60, height: 60), color: .red),
+            .mosaic(CGRect(x: 0, y: 0, width: 120, height: 100)),
+        ])
+        #expect(isRed(pixel(image, x: 20, y: 50)))
+    }
+
+    @Test func redactionAppliesMosaicOnly() throws {
+        let half = makeCanvas(width: 96, height: 48) { .init(gray: $0.x < 6 ? 0 : 1, alpha: 1) }
+        let image = try #require(Renderer.redacted(half, [
+            .mosaic(CGRect(x: 0, y: 0, width: 24, height: 24)),
+            .rectangle(CGRect(x: 40, y: 10, width: 30, height: 20), color: .red),
+        ], unit: 1))
+        #expect(pixel(image, x: 1, y: 1)[0] > 20)
+        #expect(isWhite(pixel(image, x: 40, y: 20)))
+    }
+
+    @Test func redactionWithoutMosaicReturnsOriginal() throws {
+        let image = Renderer.redacted(white, [.rectangle(.zero, color: .red)], unit: 1)
+        #expect(image === white)
+    }
+
+    @Test func annotationsAreAppliedBeforeScaling() throws {
+        let recipe = EditRecipe(
+            scale: .half, annotations: [.rectangle(CGRect(x: 40, y: 20, width: 100, height: 60), color: .red)])
+        let encoded = try #require(ImageEncoder.encode(white, recipe: recipe, screenScale: 2))
+        let image = try #require(decode(encoded.data)).image
+        #expect(image.width == 100 && image.height == 60)
+        #expect(isRed(pixel(image, x: 20, y: 25)))
+        #expect(isWhite(pixel(image, x: 45, y: 25)))
+    }
+
+    /// 編輯器預覽（翻轉座標的 context）與匯出走同一段繪製程式。
+    @Test func previewDrawingMatchesExport() throws {
+        let annotations: [Annotation] = [
+            .mosaic(CGRect(x: 10, y: 10, width: 50, height: 40)),
+            .arrow(from: CGPoint(x: 10, y: 100), to: CGPoint(x: 180, y: 20), color: .green),
+            .text("同一個 renderer", at: CGPoint(x: 60, y: 60), color: .yellow),
+        ]
+        let context = try #require(CGContext(
+            data: nil, width: 200, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: white.colorSpace!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+        context.translateBy(x: 0, y: 120)
+        context.scaleBy(x: 1, y: -1)
+        Renderer.drawImage(white, in: CGRect(x: 0, y: 0, width: 200, height: 120), context: context)
+        Renderer.draw(annotations, over: white, unit: 1, in: context)
+        let preview = try #require(context.makeImage())
+        let export = try render(annotations)
+        #expect(preview.dataProvider?.data as Data? == export.dataProvider?.data as Data?)
+    }
+}

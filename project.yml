@@ -1,0 +1,33 @@
+name: SnipGo
+options:
+  deploymentTarget:
+    macOS: "26.0"
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+packages:
+  SnipGoCore:
+    path: Core
+targets:
+  SnipGo:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - package: SnipGoCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.snipgo.app
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ENABLE_APP_SANDBOX: NO
+      configs:
+        Release:
+          # 避免其他程序附加到持有螢幕錄製權限的 App。
+          ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO

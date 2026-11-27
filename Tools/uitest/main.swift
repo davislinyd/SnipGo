@@ -1,0 +1,1247 @@
+// SnipGo 黑箱回歸測試：以自建色塊視窗蓋住桌面 → 模擬快捷鍵與滑鼠 → 比對剪貼簿像素與檔案。
+// 由 run.sh 執行；參數為輸出資料夾。
+import AppKit
+import ApplicationServices
+import ImageIO
+
+let outDir = URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)
+let saveDir = outDir.appending(path: "saved 資料夾", directoryHint: .isDirectory)
+
+guard CGPreflightPostEventAccess(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
+    print("終端機缺少輔助使用或螢幕錄製權限"); exit(2)
+}
+guard let snip = NSRunningApplication.runningApplications(withBundleIdentifier: "local.snipgo.app").first else {
+    print("SnipGo 未執行"); exit(2)
+}
+let snipPID = snip.processIdentifier
+let myPID = getpid()
+let screen = NSScreen.screens[0]
+let H = screen.frame.height
+let S = screen.backingScaleFactor
+
+// MARK: - 測試視窗（座標一律用 CG：原點左上）
+
+func appKit(_ r: CGRect) -> NSRect { NSRect(x: r.minX, y: H - r.maxY, width: r.width, height: r.height) }
+func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+let gray = color(0.5, 0.5, 0.5), red = color(1, 0, 0), green = color(0, 1, 0), blue = color(0, 0, 1)
+let yellow = color(1, 1, 0), magenta = color(1, 0, 1), cyan = color(0, 1, 1), white = color(1, 1, 1)
+
+final class PatternView: NSView {
+    var blocks: [(CGRect, NSColor)] = []
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) { for (r, c) in blocks { c.setFill(); r.fill() } }
+}
+final class KeyWindow: NSWindow { override var canBecomeKey: Bool { true } }
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+
+func window(_ frame: CGRect, style: NSWindow.StyleMask, blocks: [(CGRect, NSColor)]) -> NSWindow {
+    let w = KeyWindow(contentRect: appKit(frame), styleMask: style, backing: .buffered, defer: false)
+    let v = PatternView(frame: NSRect(origin: .zero, size: frame.size))
+    v.blocks = blocks
+    w.contentView = v
+    w.isReleasedWhenClosed = false
+    return w
+}
+let visible = screen.visibleFrame
+let backdrop = window(
+    CGRect(x: visible.minX, y: H - visible.maxY, width: visible.width, height: visible.height),
+    style: [.borderless], blocks: [(CGRect(origin: .zero, size: visible.size), gray)])
+let winA = window(CGRect(x: 200, y: 200, width: 600, height: 400), style: [.borderless], blocks: [
+    (CGRect(x: 0, y: 0, width: 300, height: 200), red), (CGRect(x: 300, y: 0, width: 300, height: 200), green),
+    (CGRect(x: 0, y: 200, width: 300, height: 200), blue), (CGRect(x: 300, y: 200, width: 300, height: 200), yellow),
+])
+let winB = window(
+    CGRect(x: 650, y: 450, width: 300, height: 250), style: [.borderless],
+    blocks: [(CGRect(x: 0, y: 0, width: 300, height: 250), magenta)])
+let titled = window(
+    CGRect(x: 300, y: 750, width: 500, height: 250), style: [.titled, .resizable],
+    blocks: [(CGRect(x: 0, y: 0, width: 4000, height: 3000), cyan)])
+titled.collectionBehavior = [.fullScreenPrimary]
+let typing = NSWindow(
+    contentRect: appKit(CGRect(x: 1150, y: 700, width: 400, height: 200)),
+    styleMask: [.titled], backing: .buffered, defer: false)
+typing.title = "SnipGo 打字測試"
+typing.isReleasedWhenClosed = false
+let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+typing.contentView = textView
+
+var keyCount = 0
+NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+    if e.keyCode == 0 { keyCount += 1 }
+    return e
+}
+
+// MARK: - 剪貼簿保存／還原
+
+let pb = NSPasteboard.general
+let saved: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+    var d: [NSPasteboard.PasteboardType: Data] = [:]
+    for t in item.types { if let v = item.data(forType: t) { d[t] = v } }
+    return d
+}
+func restoreClipboard() {
+    pb.clearContents()
+    let items = saved.map { d -> NSPasteboardItem in
+        let i = NSPasteboardItem()
+        for (t, v) in d { i.setData(v, forType: t) }
+        return i
+    }
+    if !items.isEmpty { pb.writeObjects(items) }
+}
+
+// MARK: - 事件與查詢
+
+func onMain<T>(_ f: () -> T) -> T { DispatchQueue.main.sync(execute: f) }
+func mainResponds() -> Bool {
+    let s = DispatchSemaphore(value: 0)
+    DispatchQueue.main.async { s.signal() }
+    return s.wait(timeout: .now() + 1) == .success
+}
+func pause(_ ms: Int) { usleep(useconds_t(ms * 1000)) }
+let source = CGEventSource(stateID: .hidSystemState)
+func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)!
+        e.flags = flags
+        e.post(tap: .cghidEventTap)
+        pause(12)
+    }
+}
+let cmdShift: CGEventFlags = [.maskCommand, .maskShift]
+func selectionKey() { key(19, cmdShift) }
+func fullScreenKey() { key(18, cmdShift) }
+func escape() { key(53) }
+func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left) {
+    let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button)!
+    e.flags = []
+    e.post(tap: .cghidEventTap)
+}
+let parking = CGPoint(x: 80, y: 950)
+func park() { mouse(.mouseMoved, parking); pause(80) }
+func windowRects(pid: pid_t, layer: Int) -> [CGRect] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { e in
+        guard e[kCGWindowOwnerPID as String] as? pid_t == pid, e[kCGWindowLayer as String] as? Int == layer,
+              let b = e[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: b)
+    }
+}
+var overlayUp: Bool { !windowRects(pid: snipPID, layer: 1000).isEmpty }
+var dialRect: CGRect? { windowRects(pid: snipPID, layer: 3).first }
+func waitFor(_ timeout: Int, _ condition: () -> Bool) -> Int? {
+    let start = DispatchTime.now().uptimeNanoseconds
+    while true {
+        let ms = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+        if condition() { return ms }
+        if ms > timeout { return nil }
+        usleep(2000)
+    }
+}
+func frontmostIsMe() -> Bool { onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier == myPID } }
+func openOverlay() -> Int? { selectionKey(); return waitFor(3000) { overlayUp } }
+func closeOverlay() { if overlayUp { escape(); _ = waitFor(2000) { !overlayUp } } }
+func drag(_ a: CGPoint, _ b: CGPoint) {
+    guard overlayUp else { return }
+    mouse(.mouseMoved, a); pause(60); mouse(.leftMouseDown, a); pause(40)
+    for i in 1...10 {
+        let t = CGFloat(i) / 10
+        mouse(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)); pause(12)
+    }
+    mouse(.leftMouseUp, b)
+}
+func click(_ p: CGPoint) { mouse(.mouseMoved, p); pause(60); mouse(.leftMouseDown, p); pause(40); mouse(.leftMouseUp, p) }
+
+// MARK: - 影像
+
+struct Clip { let image: CGImage; let data: Data; let dpi: Double; let ms: Int }
+func changeCount() -> Int { onMain { pb.changeCount } }
+func clipboard(after count: Int, type: String = "public.png") -> Clip? {
+    let t = NSPasteboard.PasteboardType(type)
+    guard let ms = waitFor(3000, { onMain { pb.changeCount != count && pb.data(forType: t) != nil } }),
+          let data = onMain({ pb.data(forType: t) }),
+          let src = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+    let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+    return Clip(image: image, data: data, dpi: props?[kCGImagePropertyDPIWidth] as? Double ?? 0, ms: ms)
+}
+func pixel(_ img: CGImage, _ x: Int, _ y: Int) -> [Int] {
+    var buf = [UInt8](repeating: 0, count: 4)
+    buf.withUnsafeMutableBytes { raw in
+        let ctx = CGContext(
+            data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        if let c = img.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) {
+            ctx.draw(c, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+    }
+    return buf.map(Int.init)
+}
+func matches(_ p: [Int], _ c: NSColor, tolerance: Int = 12) -> Bool {
+    let e = [c.redComponent, c.greenComponent, c.blueComponent].map { Int($0 * 255) }
+    return zip(p, e).allSatisfy { abs($0 - $1) <= tolerance } && p[3] == 255
+}
+/// 區域截圖 (400,300)-(600,420) 的四象限取樣。
+func quadrantsMatch(_ image: CGImage) -> (Bool, String) {
+    let points = [(0.25, 0.4), (0.75, 0.4), (0.25, 0.93), (0.75, 0.93)]
+    let samples = points.map { pixel(image, Int($0.0 * Double(image.width)), Int($0.1 * Double(image.height))) }
+    return (zip(samples, [red, green, blue, yellow]).allSatisfy { matches($0, $1, tolerance: 16) }, "\(samples)")
+}
+func isBackdrop(_ p: [Int]) -> Bool {
+    abs(p[0] - p[1]) <= 6 && abs(p[1] - p[2]) <= 6 && (90...135).contains(p[0])
+}
+func save(_ img: CGImage, _ name: String) {
+    let url = outDir.appending(path: name)
+    if let d = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
+        CGImageDestinationAddImage(d, img, nil)
+        CGImageDestinationFinalize(d)
+    }
+}
+
+// MARK: - Speed Dial（輔助使用 API）
+
+func attribute(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+    var v: CFTypeRef?
+    AXUIElementCopyAttributeValue(e, name as CFString, &v)
+    return v
+}
+func find(_ e: AXUIElement, depth: Int = 0, _ predicate: (AXUIElement) -> Bool) -> AXUIElement? {
+    if predicate(e) { return e }
+    guard depth < 10 else { return nil }
+    for child in attribute(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+        if let found = find(child, depth: depth + 1, predicate) { return found }
+    }
+    return nil
+}
+func button(_ title: String) -> AXUIElement? {
+    find(AXUIElementCreateApplication(snipPID)) { e in
+        attribute(e, kAXRoleAttribute) as? String == kAXButtonRole
+            && [kAXTitleAttribute, kAXDescriptionAttribute].contains { attribute(e, $0) as? String == title }
+    }
+}
+func hasText(_ fragment: String) -> Bool {
+    find(AXUIElementCreateApplication(snipPID)) { e in
+        attribute(e, kAXRoleAttribute) as? String == kAXStaticTextRole
+            && (attribute(e, kAXValueAttribute) as? String)?.contains(fragment) == true
+    } != nil
+}
+func center(_ e: AXUIElement) -> CGPoint? {
+    guard let p = attribute(e, kAXPositionAttribute), let s = attribute(e, kAXSizeAttribute) else { return nil }
+    var point = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &point)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return CGPoint(x: point.x + size.width / 2, y: point.y + size.height / 2)
+}
+/// 只點落在面板範圍內的按鈕。
+@discardableResult
+func press(_ title: String) -> Bool {
+    guard let rect = dialRect, let b = button(title), let p = center(b), rect.contains(p) else {
+        check("找到面板按鈕 \(title)", false)
+        return false
+    }
+    click(p)
+    return true
+}
+
+// MARK: - 結果
+
+var passes = 0, failures = 0
+func check(_ name: String, _ ok: Bool, _ detail: String = "") {
+    if ok { passes += 1 } else { failures += 1 }
+    print("\(ok ? "PASS" : "FAIL") | \(name) | \(detail)")
+}
+func finish() -> Never {
+    closeOverlay()
+    if editorRect != nil, frontmostIsSnip() { key(13, .maskCommand) }
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: saveDir.path(percentEncoded: false))
+    onMain { restoreClipboard() }
+    print("pass=\(passes) fail=\(failures)")
+    exit(failures == 0 ? 0 : 1)
+}
+func bringToFront() -> Bool {
+    onMain {
+        for w in [backdrop, winA, winB, titled, typing] { w.orderFrontRegardless() }
+        app.activate(ignoringOtherApps: true)
+        typing.makeKeyAndOrderFront(nil)
+        typing.makeFirstResponder(textView)
+    }
+    pause(500)
+    if !frontmostIsMe() { click(CGPoint(x: 1350, y: 800)); pause(500) }
+    return frontmostIsMe()
+}
+/// 前景不是測試程式時中止，避免把事件送到使用者的 App。
+func requireFront() {
+    if !frontmostIsMe(), !bringToFront() {
+        check("測試視窗取得焦點", false, "中止")
+        finish()
+    }
+}
+func rss() -> String {
+    let p = Process()
+    p.executableURL = URL(filePath: "/bin/ps")
+    p.arguments = ["-o", "rss=", "-p", "\(snipPID)"]
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    try? p.run()
+    p.waitUntilExit()
+    let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let kb = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    return String(format: "%.1fMB", kb / 1024)
+}
+
+/// 框選 (a,b) 並等待剪貼簿與面板。
+func captureRegion(_ a: CGPoint, _ b: CGPoint) -> Clip? {
+    closeOverlay()
+    let count = changeCount()
+    guard openOverlay() != nil else { return nil }
+    pause(250)
+    drag(a, b)
+    let clip = clipboard(after: count)
+    _ = waitFor(1500) { dialRect != nil }
+    pause(200)
+    return clip
+}
+let regionStart = CGPoint(x: 400, y: 300), regionEnd = CGPoint(x: 600, y: 420)
+
+// MARK: - 擷取
+
+func testOverlay() {
+    requireFront()
+    let count = changeCount()
+    let ms = openOverlay()
+    check("⌘⇧2 出現 overlay", ms != nil, "\(ms ?? -1)ms")
+    guard ms != nil else { finish() }
+    let frame = windowRects(pid: snipPID, layer: 1000)[0]
+    check("overlay 覆蓋整個螢幕", frame == CGRect(origin: .zero, size: screen.frame.size), "\(frame)")
+    pause(300)
+    check("overlay 顯示時前景 App 不變", frontmostIsMe())
+    selectionKey(); pause(500)
+    fullScreenKey(); pause(700)
+    check("框選中重按快捷鍵忽略", windowRects(pid: snipPID, layer: 1000).count == 1 && changeCount() == count)
+    escape()
+    check("Esc 取消", waitFor(1500) { !overlayUp } != nil)
+    pause(300)
+    check("取消不覆蓋剪貼簿", changeCount() == count)
+    if openOverlay() != nil {
+        pause(200)
+        let p = CGPoint(x: 1000, y: 150)
+        mouse(.mouseMoved, p); mouse(.rightMouseDown, p, .right); pause(40); mouse(.rightMouseUp, p, .right)
+        check("右鍵取消", waitFor(1500) { !overlayUp } != nil && changeCount() == count)
+    } else { check("右鍵取消", false, "overlay 未出現") }
+}
+
+func testRegionAndWindow() {
+    for (label, a, b) in [("正向", regionStart, regionEnd), ("反向", regionEnd, regionStart)] {
+        requireFront()
+        guard let c = captureRegion(a, b) else { check("區域\(label)", false, "剪貼簿無影像"); continue }
+        check("區域\(label) 像素尺寸", c.image.width == Int(200 * S) && c.image.height == Int(120 * S), "\(c.image.width)x\(c.image.height) 放開→可貼上 \(c.ms)ms")
+        let (ok, detail) = quadrantsMatch(c.image)
+        check("區域\(label) 顏色（座標與方向）", ok, detail)
+        check("區域\(label) DPI", abs(c.dpi - 72 * Double(S)) < 0.5, "\(c.dpi)")
+    }
+    requireFront()
+    var count = changeCount()
+    if openOverlay() != nil {
+        pause(250)
+        click(CGPoint(x: 250, y: 250))
+        if let c = clipboard(after: count) {
+            check("被遮擋視窗 尺寸", c.image.width == Int(600 * S) && c.image.height == Int(400 * S), "\(c.image.width)x\(c.image.height)")
+            check("被遮擋視窗 內容完整", matches(pixel(c.image, Int(550 * S), Int(350 * S)), yellow))
+        } else { check("視窗截圖", false, "剪貼簿無影像") }
+    }
+    var corners: [[Int]] = []
+    for _ in 1...6 {
+        requireFront(); closeOverlay(); pause(300)
+        count = changeCount()
+        guard openOverlay() != nil else { break }
+        pause(250); click(CGPoint(x: 250, y: 250))
+        guard let c = clipboard(after: count) else { break }
+        corners.append(pixel(c.image, 2, 2))
+    }
+    let clean = corners.filter { matches($0, red) }.count
+    check("視窗截圖不含陰影或透明邊（連續 6 次）", clean == 6, "\(clean)/\(corners.count)")
+    closeOverlay(); pause(300)
+    count = changeCount()
+    if openOverlay() != nil {
+        pause(250); click(CGPoint(x: 700, y: 500))
+        if let c = clipboard(after: count) {
+            check("重疊處點選最上層視窗", c.image.width == Int(300 * S) && matches(pixel(c.image, 20, 20), magenta))
+        } else { check("重疊視窗", false, "剪貼簿無影像") }
+    }
+    closeOverlay()
+}
+
+func testFullScreenKey() {
+    requireFront()
+    // 面板落在灰底上，⌘⇧1 後該處應仍是灰底（面板不入鏡）。
+    guard captureRegion(CGPoint(x: 950, y: 150), CGPoint(x: 1050, y: 200)) != nil, let old = dialRect else {
+        check("面板出現", false); return
+    }
+    park()
+    let count = changeCount()
+    fullScreenKey()
+    guard let c = clipboard(after: count) else { check("⌘⇧1", false, "剪貼簿無影像"); return }
+    check("⌘⇧1 整個螢幕像素尺寸", c.image.width == Int(screen.frame.width * S) && c.image.height == Int(H * S), "\(c.image.width)x\(c.image.height) \(c.ms)ms")
+    check("⌘⇧1 內容位置正確", matches(pixel(c.image, Int(210 * S), Int(210 * S)), red))
+    let samples = [0.1, 0.5, 0.9].map { pixel(c.image, Int((old.minX + old.width * $0) * S), Int(old.midY * S)) }
+    check("面板不入鏡", samples.allSatisfy { matches($0, gray) }, "\(samples)")
+}
+
+// MARK: - Speed Dial
+
+func testDialOutputs() {
+    requireFront()
+    guard let base = captureRegion(regionStart, regionEnd), let rect = dialRect else {
+        check("面板出現", false); return
+    }
+    check("面板在可見範圍內", screen.frame.contains(rect), "\(rect)")
+    let titles = ["100%", "75%", "50%", "PNG", "JPG", "存檔", "標註", "OCR", "關閉"]
+    let missing = titles.filter { button($0) == nil }
+    check("面板按鈕齊全", missing.isEmpty && button("焦點測試") == nil, "缺少 \(missing)")
+    check("面板顯示尺寸", hasText("已複製 400 × 240"))
+    let heights = titles.dropLast().compactMap { title -> CGFloat? in
+        guard let b = button(title), let value = attribute(b, kAXSizeAttribute) else { return nil }
+        var size = CGSize.zero
+        AXValueGetValue(value as! AXValue, .cgSize, &size)
+        return size.height
+    }
+    check("按鈕文字未換行（等高）", heights.count == 8 && Set(heights).count == 1, "\(heights)")
+
+    func apply(_ title: String, type: String, width: Int, height: Int) -> Clip? {
+        let count = changeCount()
+        guard press(title) else { return nil }
+        guard let c = clipboard(after: count, type: type) else {
+            check("按 \(title) 更新剪貼簿", false); return nil
+        }
+        let (colors, detail) = quadrantsMatch(c.image)
+        check("按 \(title) → \(type) \(width)x\(height)", c.image.width == width && c.image.height == height && colors && frontmostIsMe(), "\(c.image.width)x\(c.image.height) \(c.data.count)B \(c.ms)ms \(colors ? "" : detail)")
+        return c
+    }
+    _ = apply("50%", type: "public.png", width: 200, height: 120)
+    _ = apply("75%", type: "public.png", width: 300, height: 180)
+    let full = apply("100%", type: "public.png", width: 400, height: 240)
+    check("切回 100% 與原始輸出位元組相同", full?.data == base.data)
+
+    _ = apply("JPG", type: "public.jpeg", width: 400, height: 240)
+    check("JPG 時剪貼簿不含 PNG", onMain { pb.data(forType: .png) == nil }, "types=\(onMain { pb.types?.map(\.rawValue) ?? [] })")
+    check("AppKit 可讀取 JPEG 剪貼簿", onMain { NSImage(pasteboard: pb) != nil })
+    let pasted = onMain { () -> Bool in
+        let target = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        target.isRichText = true
+        target.importsGraphics = true
+        target.paste(nil)
+        guard let storage = target.textStorage else { return false }
+        return storage.containsAttachments(in: NSRange(location: 0, length: storage.length))
+    }
+    check("JPEG 可貼進原生 rich text view", pasted)
+    let firstHalf = apply("50%", type: "public.jpeg", width: 200, height: 120)
+    _ = apply("PNG", type: "public.png", width: 200, height: 120)
+    _ = apply("75%", type: "public.png", width: 300, height: 180)
+    _ = apply("JPG", type: "public.jpeg", width: 300, height: 180)
+    let secondHalf = apply("50%", type: "public.jpeg", width: 200, height: 120)
+    check("反覆切換後位元組相同", firstHalf != nil && firstHalf?.data == secondHalf?.data)
+
+    let before = onMain { keyCount }
+    key(0); pause(200)
+    check("操作面板後打字仍進原視窗", onMain { keyCount } == before + 1 && frontmostIsMe())
+
+    // 視覺檢查：面板下方是測試視窗。
+    if let r = dialRect, frontmostIsMe() {
+        let shot = Process()
+        shot.executableURL = URL(filePath: "/usr/sbin/screencapture")
+        let area = r.insetBy(dx: -12, dy: -12)
+        shot.arguments = ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))",
+                          outDir.appending(path: "dial.png").path(percentEncoded: false)]
+        try? shot.run()
+        shot.waitUntilExit()
+    }
+}
+
+func savedFiles() -> [String] {
+    (try? FileManager.default.contentsOfDirectory(atPath: saveDir.path(percentEncoded: false)))?.sorted() ?? []
+}
+func testSave() {
+    requireFront()
+    guard captureRegion(regionStart, regionEnd) != nil, dialRect != nil else { check("面板出現", false); return }
+
+    func saveOnce(_ label: String, ext: String) {
+        let type = ext == "jpg" ? "public.jpeg" : "public.png"
+        let expected = onMain { pb.data(forType: .init(type)) }
+        let before = Set(savedFiles())
+        guard press("存檔") else { return }
+        _ = waitFor(2000) { Set(savedFiles()) != before }
+        pause(100)
+        let added = Set(savedFiles()).subtracting(before)
+        let name = added.first ?? ""
+        let pattern = "^SnipGo_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}(_\\d+)?\\.\(ext)$"
+        check("存檔 \(label) 檔名", added.count == 1 && name.range(of: pattern, options: .regularExpression) != nil, name)
+        check("存檔 \(label) 內容與剪貼簿相同", !name.isEmpty && (try? Data(contentsOf: saveDir.appending(path: name))) == expected)
+        check("存檔 \(label) 面板顯示檔名", hasText("已存檔 \(name)"))
+    }
+    var count = changeCount(); press("50%"); _ = clipboard(after: count)
+    saveOnce("PNG 50%", ext: "png")
+    count = changeCount(); press("JPG"); _ = clipboard(after: count, type: "public.jpeg")
+    saveOnce("JPG 50%", ext: "jpg")
+
+    let before = Set(savedFiles())
+    press("存檔"); press("存檔")
+    _ = waitFor(2000) { Set(savedFiles()).subtracting(before).count == 2 }
+    let added = Set(savedFiles()).subtracting(before).sorted()
+    check("連按兩次存檔不覆蓋", added.count == 2, "\(added)")
+
+    let path = saveDir.path(percentEncoded: false)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+    let files = savedFiles()
+    count = changeCount()
+    press("存檔")
+    check("存檔失敗顯示錯誤", waitFor(2000) { hasText("存檔失敗") } != nil)
+    check("存檔失敗不寫檔、不動剪貼簿", savedFiles() == files && changeCount() == count)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+}
+
+func testDialLifetime() {
+    requireFront()
+    guard captureRegion(regionStart, regionEnd) != nil, let rect = dialRect else { check("面板出現", false); return }
+    mouse(.mouseMoved, CGPoint(x: rect.midX, y: rect.maxY - 8))
+    pause(8000)
+    check("游標停在面板上超過 6 秒不消失", dialRect != nil)
+    park()
+    let left = waitFor(9000) { dialRect == nil }
+    check("移開後繼續倒數並消失", left.map { $0 > 1000 && $0 < 6600 } ?? false, "\(left ?? -1)ms")
+
+    park()
+    let count = changeCount()
+    fullScreenKey()
+    _ = clipboard(after: count)
+    check("全螢幕截圖後出現面板", waitFor(1500) { dialRect != nil } != nil)
+    let gone = waitFor(9000) { dialRect == nil }
+    check("未操作約 6 秒消失", gone.map { $0 > 5400 && $0 < 6600 } ?? false, "\(gone ?? -1)ms")
+
+    if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
+        press("關閉")
+        check("關閉鈕", waitFor(1000) { dialRect == nil } != nil)
+    }
+    if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
+        check("開始新截圖時面板關閉", openOverlay() != nil && waitFor(500) { dialRect == nil } != nil)
+        closeOverlay()
+    }
+    if captureRegion(CGPoint(x: 1600, y: 1040), CGPoint(x: 1695, y: 1100)) != nil, let corner = dialRect {
+        check("螢幕角落時面板翻到可見處", screen.frame.contains(corner), "\(corner)")
+        press("關閉")
+    } else { check("螢幕角落截圖", false) }
+}
+
+// MARK: - OCR
+
+final class TextView: NSView {
+    var lines: [(String, CGPoint)] = []
+    var fontSize: CGFloat = 16
+    var isDark = false
+    /// 1pt 黑白直條紋，供馬賽克檢查。
+    var stripes: CGRect?
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        (isDark ? NSColor(white: 0.12, alpha: 1) : .white).setFill()
+        bounds.fill()
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: isDark ? NSColor.white : .black,
+        ]
+        for (text, origin) in lines { text.draw(at: origin, withAttributes: attributes) }
+        if let stripes {
+            NSColor.black.setFill()
+            for x in stride(from: stripes.minX, to: stripes.maxX, by: 2) {
+                CGRect(x: x, y: stripes.minY, width: 1, height: stripes.height).fill()
+            }
+        }
+    }
+}
+let textFrame = CGRect(x: 900, y: 60, width: 780, height: 560)
+let textWindow = KeyWindow(contentRect: appKit(textFrame), styleMask: [.borderless], backing: .buffered, defer: false)
+let ocrView = TextView(frame: NSRect(origin: .zero, size: textFrame.size))
+textWindow.contentView = ocrView
+textWindow.isReleasedWhenClosed = false
+
+func show(_ lines: [(String, CGPoint)], size: CGFloat, dark: Bool = false, stripes: CGRect? = nil) {
+    onMain {
+        ocrView.stripes = stripes
+        ocrView.lines = lines
+        ocrView.fontSize = size
+        ocrView.isDark = dark
+        ocrView.needsDisplay = true
+        textWindow.orderFrontRegardless()
+        textWindow.display()
+    }
+    pause(400)
+}
+func stacked(_ texts: [String], spacing: CGFloat) -> [(String, CGPoint)] {
+    texts.enumerated().map { ($0.element, CGPoint(x: 30, y: 30 + CGFloat($0.offset) * spacing)) }
+}
+func pasteboardText() -> String? { onMain { pb.string(forType: .string) } }
+func normalized(_ text: String) -> [Character] {
+    Array(text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace })
+}
+func editDistance(_ a: [Character], _ b: [Character]) -> Int {
+    var row = Array(0...b.count)
+    for (i, x) in a.enumerated() {
+        var diagonal = row[0]
+        row[0] = i + 1
+        for (j, y) in b.enumerated() {
+            let next = min(row[j + 1] + 1, row[j] + 1, diagonal + (x == y ? 0 : 1))
+            diagonal = row[j + 1]
+            row[j + 1] = next
+        }
+    }
+    return row.last!
+}
+let textStart = CGPoint(x: 910, y: 70), textEnd = CGPoint(x: 1670, y: 340)
+
+/// 按 OCR 並等待剪貼簿出現文字。
+func recognize() -> (text: String, ms: Int)? {
+    let count = changeCount()
+    guard press("OCR") else { return nil }
+    guard let ms = waitFor(40000, { changeCount() != count && pasteboardText() != nil }),
+          let text = pasteboardText() else { return nil }
+    pause(200)
+    return (text, ms)
+}
+
+func testOCRAccuracy() {
+    let cases: [(name: String, lines: [(String, CGPoint)], expected: [String], size: CGFloat, dark: Bool, half: Bool)] = [
+        ("繁中", stacked(["繁體中文辨識測試：螢幕截圖工具", "按下快捷鍵就直接截圖，不需要再按任何按鈕"], spacing: 50),
+         ["繁體中文辨識測試：螢幕截圖工具", "按下快捷鍵就直接截圖，不需要再按任何按鈕"], 18, false, false),
+        ("英文", stacked(["The quick brown fox jumps over the lazy dog", "Invoice number 4821, total $1,250.00"], spacing: 40),
+         ["The quick brown fox jumps over the lazy dog", "Invoice number 4821, total $1,250.00"], 15, false, false),
+        ("混排", stacked(["SnipGo 版本 0.1.0 支援 OCR 與 Speed Dial", "會議時間：2026-11-27 下午 3:30（A 會議室）"], spacing: 40),
+         ["SnipGo 版本 0.1.0 支援 OCR 與 Speed Dial", "會議時間：2026-11-27 下午 3:30（A 會議室）"], 15, false, false),
+        ("雙欄", [("訂單編號", CGPoint(x: 30, y: 30)), ("A-2026-1127", CGPoint(x: 430, y: 30)),
+                  ("付款狀態", CGPoint(x: 30, y: 80)), ("已完成", CGPoint(x: 430, y: 80))],
+         ["訂單編號 A-2026-1127", "付款狀態 已完成"], 18, false, false),
+        ("深色小字（先選 50%）", stacked(["深色模式下的小字 Dark mode 12pt", "設定已儲存，請重新啟動應用程式"], spacing: 30),
+         ["深色模式下的小字 Dark mode 12pt", "設定已儲存，請重新啟動應用程式"], 12, true, true),
+    ]
+    for item in cases {
+        requireFront()
+        show(item.lines, size: item.size, dark: item.dark)
+        guard captureRegion(textStart, textEnd) != nil, dialRect != nil else { check("OCR \(item.name)", false, "沒有截圖或面板"); continue }
+        if item.half { let c = changeCount(); press("50%"); _ = clipboard(after: c) }
+        guard let result = recognize() else { check("OCR \(item.name)", false, "逾時，剪貼簿沒有文字"); continue }
+        let got = result.text.components(separatedBy: "\n")
+        let errors = zip(got, item.expected).map { editDistance(normalized($0), normalized($1)) }.reduce(0, +)
+        let total = item.expected.map { normalized($0).count }.reduce(0, +)
+        check("OCR \(item.name)：列數、順序與正確率", got.count == item.expected.count && Double(errors) / Double(total) <= 0.05,
+              "錯 \(errors)/\(total) 字 \(result.ms)ms")
+        print("INFO | 辨識結果 | \(got)")
+        let count = result.text.filter { !$0.isWhitespace }.count
+        check("OCR \(item.name)：面板顯示字數、焦點不變", hasText("已複製 \(count) 字") && frontmostIsMe())
+        press("關閉")
+    }
+    onMain { textWindow.orderOut(nil) }
+}
+
+func testOCRBehaviour() {
+    requireFront()
+    // 空白區域
+    if captureRegion(CGPoint(x: 950, y: 150), CGPoint(x: 1150, y: 260)) != nil, dialRect != nil {
+        let count = changeCount()
+        press("OCR")
+        check("空白影像顯示「找不到文字」", waitFor(20000) { hasText("找不到文字") } != nil)
+        check("找不到文字時不覆寫剪貼簿", changeCount() == count && pasteboardText() == nil)
+        press("關閉")
+    } else { check("空白影像", false) }
+
+    let many = (1...20).map { "第 \($0) 行：螢幕截圖文字辨識壓力測試 line \($0) of twenty, SnipGo" }
+    let large = CGPoint(x: 1670, y: 610)
+
+    // 辨識中改按其他按鈕：舊結果丟棄。
+    show(stacked(many, spacing: 26), size: 15)
+    if captureRegion(textStart, large) != nil, dialRect != nil {
+        let count = changeCount()
+        let started = DispatchTime.now().uptimeNanoseconds
+        press("OCR"); press("50%")
+        let gap = Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+        pause(4000)
+        check("辨識中按 50%：影像不被辨識結果覆蓋", changeCount() == count + 1 && pasteboardText() == nil,
+              "寫入次數=\(changeCount() - count)，兩次點擊間隔 \(gap)ms")
+    } else { check("辨識中切換", false) }
+
+    // 辨識中使用者複製了別的東西：不覆寫。
+    if captureRegion(textStart, large) != nil, dialRect != nil {
+        press("OCR")
+        pause(80) // 等 App 處理完點擊、開始辨識
+        onMain { pb.clearContents(); pb.setString("使用者另外複製的內容", forType: .string) }
+        check("辨識中剪貼簿被更新時顯示提示", waitFor(20000) { hasText("未覆寫") } != nil)
+        check("辨識中剪貼簿被更新時不覆寫", pasteboardText() == "使用者另外複製的內容")
+        press("關閉")
+    } else { check("辨識中複製", false) }
+
+    // 辨識完成後面板仍照常消失。
+    show(stacked(["自動消失測試"], spacing: 30), size: 18)
+    if captureRegion(textStart, textEnd) != nil, dialRect != nil, recognize() != nil {
+        park()
+        check("辨識後面板仍會消失", waitFor(9000) { dialRect == nil } != nil)
+    } else { check("辨識後消失", false) }
+    onMain { textWindow.orderOut(nil) }
+}
+
+// MARK: - 標註
+
+var editorRect: CGRect? { windowRects(pid: snipPID, layer: 0).first }
+func frontmostIsSnip() -> Bool { onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier == snipPID } }
+/// 只在標註視窗在前景時送事件。
+func requireEditor() {
+    if editorRect == nil || !frontmostIsSnip() {
+        check("標註視窗在前景", false, "中止"); finish()
+    }
+}
+func canvasFrame() -> CGRect? {
+    guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == "標註畫布" }),
+          let p = attribute(e, kAXPositionAttribute), let s = attribute(e, kAXSizeAttribute) else { return nil }
+    var point = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &point)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return CGRect(origin: point, size: size)
+}
+func tap(_ title: String) {
+    requireEditor()
+    guard let rect = editorRect, let b = button(title), let p = center(b), rect.contains(p) else {
+        check("找到標註工具 \(title)", false); return
+    }
+    click(p); pause(150)
+}
+func shortcut(_ code: CGKeyCode, _ flags: CGEventFlags = []) { requireEditor(); key(code, flags); pause(200) }
+/// 以原圖像素座標操作畫布。
+struct Canvas {
+    let frame: CGRect
+    let pixels: CGSize
+    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        CGPoint(x: frame.minX + x / pixels.width * frame.width, y: frame.minY + y / pixels.height * frame.height)
+    }
+    func stroke(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat)) {
+        requireEditor()
+        let from = point(a.0, a.1), to = point(b.0, b.1)
+        mouse(.mouseMoved, from); pause(60); mouse(.leftMouseDown, from); pause(60)
+        for i in 1...8 {
+            let t = CGFloat(i) / 8
+            mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)); pause(16)
+        }
+        mouse(.leftMouseUp, to); pause(150)
+    }
+    func tapPixel(_ x: CGFloat, _ y: CGFloat) { requireEditor(); click(point(x, y)); pause(200) }
+}
+/// 按面板的「標註」並等待標註視窗取得焦點。
+func openEditor(_ pixels: CGSize) -> Canvas? {
+    guard press("標註"), waitFor(3000, { editorRect != nil && frontmostIsSnip() && canvasFrame() != nil }) != nil else { return nil }
+    pause(400)
+    return canvasFrame().map { Canvas(frame: $0, pixels: pixels) }
+}
+/// 把文字放進剪貼簿後貼到輸入欄位，避免受輸入法影響。
+func paste(_ text: String) {
+    onMain { pb.clearContents(); pb.setString(text, forType: .string) }
+    shortcut(9, .maskCommand)
+}
+func isRedInk(_ p: [Int]) -> Bool { p[0] > 200 && p[1] < 130 && p[2] < 130 }
+func isBlueInk(_ p: [Int]) -> Bool { p[2] > 200 && p[0] < 110 }
+func isGreenInk(_ p: [Int]) -> Bool { p[1] > 150 && p[0] < 130 && p[2] < 150 }
+func isPaper(_ p: [Int]) -> Bool { p[0] > 245 && p[1] > 245 && p[2] > 245 }
+func redInk(_ image: CGImage, _ r: CGRect) -> Int {
+    var n = 0
+    for x in stride(from: r.minX, to: r.maxX, by: 3) {
+        for y in stride(from: r.minY, to: r.maxY, by: 3) where isRedInk(pixel(image, Int(x), Int(y))) { n += 1 }
+    }
+    return n
+}
+/// 馬賽克範圍內取樣：全部應為中間色（原始只有黑與白）。
+func mosaicSamples(_ image: CGImage, scale: CGFloat = 1) -> [Int] {
+    var values: [Int] = []
+    for i in 0..<9 {
+        for j in 0..<5 {
+            values.append(pixel(image, Int((60 + CGFloat(i) * 65) * scale), Int((295 + CGFloat(j) * 32) * scale))[0])
+        }
+    }
+    return values
+}
+
+func testAnnotate() {
+    requireFront()
+    show([], size: 16, stripes: CGRect(x: 30, y: 150, width: 300, height: 80))
+    guard let original = captureRegion(textStart, textEnd), dialRect != nil else { check("標註：截圖", false); return }
+    let size = CGSize(width: 1520, height: 540)
+    check("標註前原圖含黑白條紋", mosaicSamples(original.image).allSatisfy { $0 < 20 || $0 > 235 })
+
+    let before = changeCount()
+    guard let canvas = openEditor(size) else { check("開啟標註視窗", false); return }
+    check("開啟標註視窗並取得焦點", true, "\(editorRect ?? .zero)")
+    check("開啟標註時面板關閉", dialRect == nil)
+    check("畫布以螢幕原尺寸顯示", abs(canvas.frame.width - 760) <= 1 && abs(canvas.frame.height - 270) <= 1, "\(canvas.frame)")
+    check("工具列按鈕齊全", ["箭頭", "框線", "文字", "馬賽克", "紅色", "黃色", "綠色", "藍色", "復原", "重做", "複製"].allSatisfy { button($0) != nil })
+
+    tap("框線"); canvas.stroke((700, 60), (900, 200))
+    tap("藍色"); tap("箭頭"); canvas.stroke((1000, 250), (1300, 250))
+    tap("馬賽克"); canvas.stroke((40, 280), (640, 440))
+    tap("紅色"); tap("文字")
+    canvas.tapPixel(700, 320); paste("取消我"); shortcut(53)
+    check("文字輸入中按 Esc 只取消文字", editorRect != nil)
+    canvas.tapPixel(700, 320); paste("SnipGo標註")
+    let typed = changeCount()
+    shortcut(0, .maskCommand); shortcut(8, .maskCommand)
+    check("文字輸入中 ⌘C 複製文字、不結束標註", editorRect != nil && changeCount() == typed + 1 && pasteboardText() == "SnipGo標註", "\(pasteboardText() ?? "nil")")
+    shortcut(36)
+    check("文字輸入中按 Return 只結束輸入", editorRect != nil && changeCount() == typed + 1)
+    shortcut(6, .maskCommand)             // ⌘Z：移除文字
+    shortcut(6, [.maskCommand, .maskShift]) // ⌘⇧Z：還原文字
+    tap("綠色"); tap("框線"); canvas.stroke((1100, 60), (1300, 150))
+    tap("復原")
+    tap("框線"); canvas.stroke((1400, 400), (1402, 401)) // 小於拖曳門檻，不應新增
+    tap("復原"); tap("重做")
+    check("編輯中不更動剪貼簿", changeCount() == typed + 1 && pasteboardText() == "SnipGo標註" && changeCount() != before)
+
+    // 預覽畫面（標註視窗內容都是測試影像）。
+    let preview = outDir.appending(path: "editor.png")
+    if frontmostIsSnip(), let r = editorRect {
+        for (area, url) in [(r, preview), (canvas.frame, outDir.appending(path: "canvas.png"))] {
+            let shot = Process()
+            shot.executableURL = URL(filePath: "/usr/sbin/screencapture")
+            shot.arguments = ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", url.path(percentEncoded: false)]
+            try? shot.run(); shot.waitUntilExit()
+        }
+    }
+
+    requireEditor()
+    let count = changeCount()
+    key(36)
+    guard let out = clipboard(after: count) else { check("Return 寫入剪貼簿", false); return }
+    check("Return 寫入剪貼簿（原尺寸 PNG）", out.image.width == 1520 && out.image.height == 540, "\(out.image.width)x\(out.image.height) \(out.ms)ms")
+    check("框線位置與顏色", isRedInk(pixel(out.image, 700, 130)) && isRedInk(pixel(out.image, 800, 60)) && isPaper(pixel(out.image, 800, 130)))
+    check("箭頭位置與顏色", isBlueInk(pixel(out.image, 1100, 250)) && isBlueInk(pixel(out.image, 1280, 254)) && isPaper(pixel(out.image, 1100, 270)))
+    let samples = mosaicSamples(out.image)
+    check("馬賽克使條紋不可辨", samples.allSatisfy { (60...200).contains($0) }, "min=\(samples.min()!) max=\(samples.max()!)")
+    let ink = redInk(out.image, CGRect(x: 700, y: 320, width: 260, height: 40))
+    check("文字畫在點擊位置", ink > 40 && redInk(out.image, CGRect(x: 700, y: 270, width: 260, height: 44)) == 0, "ink=\(ink)")
+    check("復原的框線不輸出、重做後仍無多餘標註", isPaper(pixel(out.image, 1100, 105)) && isPaper(pixel(out.image, 1200, 60)))
+    if let source = CGImageSourceCreateWithURL(outDir.appending(path: "canvas.png") as CFURL, nil),
+       let shown = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+        let fx = CGFloat(shown.width) / 1520, fy = CGFloat(shown.height) / 540
+        let points = [(700, 130), (800, 130), (1100, 250), (1100, 270), (200, 360), (500, 400), (40, 40)]
+        let differing = points.filter { x, y in
+            let a = pixel(shown, Int(CGFloat(x) * fx), Int(CGFloat(y) * fy)), b = pixel(out.image, x, y)
+            return !zip(a, b).allSatisfy { abs($0 - $1) <= 24 }
+        }
+        check("畫面預覽與匯出一致", differing.isEmpty, "\(shown.width)x\(shown.height) 不一致 \(differing)")
+    } else { check("擷取預覽畫面", false) }
+    save(out.image, "annotated.png")
+    check("完成後關窗、焦點還給原 App", waitFor(2000) { editorRect == nil && frontmostIsMe() } != nil)
+    check("完成後面板重新出現", waitFor(1500) { dialRect != nil } != nil && hasText("已複製 1520 × 540"))
+    pause(200)
+    let typedBefore = onMain { keyCount }
+    key(0); pause(200)
+    check("完成後打字進原視窗", onMain { keyCount } == typedBefore + 1)
+
+    var next = changeCount()
+    press("50%")
+    if let half = clipboard(after: next) {
+        check("完成後改 50% 仍含標註", half.image.width == 760 && isRedInk(pixel(half.image, 350, 65)) && mosaicSamples(half.image, scale: 0.5).allSatisfy { (60...200).contains($0) })
+        let files = Set(savedFiles())
+        press("存檔")
+        _ = waitFor(2000) { Set(savedFiles()) != files }
+        pause(100)
+        let name = Set(savedFiles()).subtracting(files).first ?? ""
+        check("存檔含標註", !name.isEmpty && (try? Data(contentsOf: saveDir.appending(path: name))) == half.data, name)
+    } else { check("完成後改 50%", false) }
+    next = changeCount(); press("100%"); _ = clipboard(after: next)
+
+    // 再次開啟：保留既有標註，⌘Z 移除最後一個（文字），⌘C 完成。
+    guard let again = openEditor(size) else { check("再次開啟標註", false); return }
+    shortcut(6, .maskCommand)
+    next = changeCount()
+    shortcut(8, .maskCommand)
+    if let c = clipboard(after: next) {
+        check("再次開啟保留標註、⌘Z 後 ⌘C 輸出", redInk(c.image, CGRect(x: 700, y: 320, width: 260, height: 40)) == 0 && isRedInk(pixel(c.image, 700, 130)) && isBlueInk(pixel(c.image, 1100, 250)))
+    } else { check("⌘C 寫入剪貼簿", false) }
+    _ = waitFor(2000) { editorRect == nil && dialRect != nil }
+    pause(300)
+
+    // 放棄：⌘W 與關閉鈕都不寫剪貼簿。
+    for label in ["⌘W", "關閉鈕"] {
+        if dialRect == nil { _ = captureRegion(textStart, textEnd) }
+        guard let c = openEditor(again.pixels) else { check("開啟標註（\(label)）", false); continue }
+        c.stroke((100, 60), (300, 200))
+        let count = changeCount()
+        if label == "⌘W" {
+            shortcut(13, .maskCommand)
+        } else {
+            requireEditor()
+            let app = AXUIElementCreateApplication(snipPID)
+            if let w = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { attribute($0, kAXCloseButtonAttribute) != nil }),
+               let b = attribute(w, kAXCloseButtonAttribute), let p = center(b as! AXUIElement), editorRect?.contains(p) == true {
+                click(p)
+            } else { check("找到關閉鈕", false) }
+        }
+        let closed = waitFor(2000) { editorRect == nil && frontmostIsMe() } != nil
+        pause(400)
+        check("\(label) 放棄標註：關窗、還焦點、不寫剪貼簿、無面板", closed && changeCount() == count && dialRect == nil)
+    }
+
+    // 標註中仍可截圖。
+    if captureRegion(textStart, textEnd) != nil, openEditor(size) != nil {
+        requireEditor()
+        let count = changeCount()
+        fullScreenKey()
+        check("標註中仍可截圖", clipboard(after: count) != nil && editorRect != nil)
+        pause(300)
+        shortcut(13, .maskCommand)
+        _ = waitFor(2000) { editorRect == nil }
+        if dialRect != nil { press("關閉") }
+    } else { check("標註中截圖", false) }
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 有馬賽克時，OCR 必須辨識遮蔽後的影像。
+func testRedaction() {
+    requireFront()
+    show([("公開資訊：訂單編號 A-100", CGPoint(x: 30, y: 30)), ("機密資訊：SECRET 4821 ZQXW", CGPoint(x: 30, y: 90))], size: 18)
+    guard captureRegion(textStart, textEnd) != nil, dialRect != nil else { check("遮蔽：截圖", false); return }
+    guard let open = recognize() else { check("遮蔽前 OCR", false); return }
+    check("遮蔽前 OCR 可讀到機密行", open.text.contains("SECRET") && open.text.contains("4821"), open.text.replacingOccurrences(of: "\n", with: " / "))
+    guard let canvas = openEditor(CGSize(width: 1520, height: 540)) else { check("開啟標註", false); return }
+    tap("馬賽克"); canvas.stroke((20, 150), (900, 230))
+    let count = changeCount()
+    tap("複製")
+    guard let c = clipboard(after: count) else { check("複製鈕寫入剪貼簿", false); return }
+    check("複製鈕寫入剪貼簿", true)
+    save(c.image, "redacted.png")
+    guard waitFor(2000, { editorRect == nil && dialRect != nil }) != nil else { check("面板重新出現", false); return }
+    pause(300)
+    if let hidden = recognize() {
+        check("遮蔽後 OCR 只讀到公開行", hidden.text.contains("公開") && !hidden.text.contains("SECRET") && !hidden.text.contains("4821") && !hidden.text.contains("ZQXW"),
+              hidden.text.replacingOccurrences(of: "\n", with: " / "))
+    } else { check("遮蔽後 OCR", false) }
+    press("關閉")
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 整個螢幕的大圖：視窗需縮小放得下。影像含選單列，不存檔。
+func testAnnotateFullScreen() {
+    requireFront()
+    park()
+    var count = changeCount()
+    fullScreenKey()
+    guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { check("全螢幕截圖", false); return }
+    pause(200)
+    let size = CGSize(width: screen.frame.width * S, height: H * S)
+    guard let canvas = openEditor(size), let rect = editorRect else { check("開啟大圖標註", false); return }
+    let area = CGRect(x: visible.minX, y: H - visible.maxY, width: visible.width, height: visible.height)
+    check("大圖標註視窗在可見範圍內", area.contains(rect) && canvas.frame.width < screen.frame.width
+          && abs(canvas.frame.width / canvas.frame.height - size.width / size.height) < 0.01, "\(rect) 畫布 \(canvas.frame.size)")
+    tap("馬賽克"); canvas.stroke((20, 150), (size.width - 20, size.height - 20))
+    tap("框線"); canvas.stroke((400, 400), (900, 700))
+    requireEditor()
+    count = changeCount()
+    key(36) // 不加暫停，才能量到按鍵到可貼上的時間
+    if let c = clipboard(after: count) {
+        check("大圖含整面馬賽克：Return → 可貼上", c.image.width == Int(size.width) && isRedInk(pixel(c.image, 400, 550)) && c.ms <= 500, "\(c.ms)ms 目標≤500ms")
+    } else { check("大圖輸出", false) }
+    _ = waitFor(2000) { editorRect == nil && dialRect != nil }
+    press("關閉")
+}
+
+func testRoundedCorners() {
+    requireFront()
+    let count = changeCount()
+    guard openOverlay() != nil else { check("overlay", false); return }
+    pause(250); click(CGPoint(x: 400, y: 900))
+    guard let png = clipboard(after: count) else { check("標題列視窗截圖", false); return }
+    _ = waitFor(1500) { dialRect != nil }
+    pause(200)
+    check("PNG 保留圓角透明", pixel(png.image, 1, 1)[3] == 0, "\(pixel(png.image, 1, 1))")
+    let next = changeCount()
+    press("JPG")
+    guard let jpg = clipboard(after: next, type: "public.jpeg") else { check("JPG", false); return }
+    check("JPG 圓角鋪白底", matches(pixel(jpg.image, 1, 1), white, tolerance: 20), "\(pixel(jpg.image, 1, 1))")
+    press("關閉")
+}
+
+// MARK: - 系統情境
+
+func testMenu() {
+    requireFront()
+    let menu = NSMenu()
+    for i in 1...8 { menu.addItem(withTitle: "SnipGo 測試選單項目 \(i)", action: nil, keyEquivalent: "") }
+    // 用 run loop 開選單，避免佔住 GCD main queue。
+    RunLoop.main.perform { _ = menu.popUp(positioning: nil, at: NSPoint(x: 1100, y: H - 200), in: nil) }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+    guard waitFor(2000, { !windowRects(pid: myPID, layer: 101).isEmpty }) != nil, mainResponds() else {
+        escape(); check("開啟測試選單", false); return
+    }
+    pause(400)
+    let m = windowRects(pid: myPID, layer: 101)[0]
+    let count = changeCount()
+    check("選單開啟中 ⌘⇧2 有反應", openOverlay() != nil)
+    if overlayUp {
+        pause(300)
+        let r = m.insetBy(dx: -30, dy: -30)
+        drag(CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY))
+        if let c = clipboard(after: count) {
+            let w = c.image.width, h = c.image.height
+            let corners = [pixel(c.image, 2, 2), pixel(c.image, w - 3, 2), pixel(c.image, 2, h - 3), pixel(c.image, w - 3, h - 3)]
+            var differing = 0
+            for i in 1...9 {
+                for j in 1...9 {
+                    let p = pixel(c.image, Int((30 + m.width * CGFloat(i) / 10) * S), Int((30 + m.height * CGFloat(j) / 10) * S))
+                    if abs(p[0] - 128) > 5 { differing += 1 }
+                }
+            }
+            let onBackdrop = corners.allSatisfy(isBackdrop)
+            check("選單入鏡", onBackdrop && differing > 25, "differing=\(differing)/81")
+            if onBackdrop { save(c.image, "menu.png") }
+        } else { check("選單截圖", false, "剪貼簿無影像") }
+    }
+    closeOverlay()
+    DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
+    pause(600)
+}
+
+func testFullScreenSpace() {
+    requireFront()
+    onMain { titled.makeKeyAndOrderFront(nil); titled.toggleFullScreen(nil) }
+    pause(2500)
+    guard onMain({ titled.styleMask.contains(.fullScreen) }) else { check("進入全螢幕", false); return }
+    let count = changeCount()
+    check("全螢幕 Space 出現 overlay", openOverlay() != nil)
+    if overlayUp {
+        pause(300); drag(regionStart, regionEnd)
+        if let c = clipboard(after: count) {
+            check("全螢幕 Space 擷取到該畫面", matches(pixel(c.image, 100, 100), cyan) && c.image.width == Int(200 * S))
+        } else { check("全螢幕 Space 擷取", false, "剪貼簿無影像") }
+    }
+    closeOverlay(); pause(500)
+    check("擷取後仍停在全螢幕 Space", frontmostIsMe() && onMain { titled.isOnActiveSpace })
+    if dialRect != nil, openEditor(CGSize(width: 400, height: 240)) != nil {
+        check("全螢幕 Space 上開啟標註", onMain { titled.isOnActiveSpace })
+        shortcut(13, .maskCommand)
+        check("關閉標註後回到全螢幕 Space", waitFor(3000) { editorRect == nil && frontmostIsMe() && onMain { titled.isOnActiveSpace } } != nil)
+    } else { check("全螢幕 Space 開啟標註", false) }
+    onMain { titled.toggleFullScreen(nil) }
+    pause(2000)
+}
+
+func testLatency() {
+    requireFront()
+    var overlayTimes: [Int] = [], fullTimes: [Int] = []
+    for _ in 0..<10 {
+        if let ms = openOverlay() { overlayTimes.append(ms) }
+        pause(150); closeOverlay(); pause(350)
+    }
+    park()
+    for _ in 0..<10 {
+        let count = changeCount()
+        fullScreenKey()
+        if let c = clipboard(after: count) { fullTimes.append(c.ms) }
+        pause(400)
+    }
+    func report(_ name: String, _ values: [Int], limit: Int) {
+        let s = values.sorted()
+        guard s.count == 10 else { check(name, false, "樣本數 \(s.count)"); return }
+        check(name, s[9] <= limit, "min=\(s[0]) median=\(s[5]) max=\(s[9]) 目標≤\(limit)ms")
+    }
+    var regionTimes: [Int] = [], windowTimes: [Int] = []
+    for _ in 0..<10 {
+        requireFront()
+        if let c = captureRegion(regionStart, regionEnd) { regionTimes.append(c.ms) }
+        closeOverlay()
+        let count = changeCount()
+        guard openOverlay() != nil else { continue }
+        pause(250); click(CGPoint(x: 250, y: 250))
+        if let c = clipboard(after: count) { windowTimes.append(c.ms) }
+        pause(300)
+    }
+    report("延遲 ⌘⇧2→overlay", overlayTimes, limit: 150)
+    report("延遲 ⌘⇧1→可貼上", fullTimes, limit: 500)
+    report("延遲 放開→可貼上（區域）", regionTimes, limit: 300)
+    report("延遲 放開→可貼上（視窗）", windowTimes, limit: 300)
+}
+
+// MARK: - 資源用量（需指定名稱才執行）
+
+/// 實體記憶體（MB）、累計 CPU 秒數、閒置喚醒次數。
+func usage() -> (footprint: Double, cpu: Double, wakeups: UInt64) {
+    var info = rusage_info_v4()
+    let status = withUnsafeMutableBytes(of: &info) {
+        proc_pid_rusage(snipPID, RUSAGE_INFO_V4, $0.baseAddress!.assumingMemoryBound(to: rusage_info_t?.self))
+    }
+    guard status == 0 else { check("讀取資源用量", false, "errno=\(errno)"); finish() }
+    var base = mach_timebase_info_data_t()
+    mach_timebase_info(&base)
+    let ticks = Double(info.ri_user_time + info.ri_system_time)
+    return (Double(info.ri_phys_footprint) / 1_048_576, ticks * Double(base.numer) / Double(base.denom) / 1e9, info.ri_pkg_idle_wkups)
+}
+func closeDial() {
+    if waitFor(1500, { dialRect != nil }) != nil { pause(200); press("關閉") }
+    _ = waitFor(1000) { dialRect == nil }
+}
+
+/// 需要 Debug 建置（heap 工具要能附加到程序）。
+func testHeap() {
+    requireFront()
+    show([("記憶體測試：標註與文字辨識", CGPoint(x: 30, y: 30))], size: 18)
+    let failed = (0..<10).filter { i in requireFront(); return !mixedStep(i) }.count
+    check("混合流程 10 次完成", failed == 0, "失敗 \(failed)")
+    onMain { textWindow.orderOut(nil) }
+    park(); pause(3000)
+
+    let heap = Process()
+    heap.executableURL = URL(filePath: "/usr/bin/heap")
+    heap.arguments = ["\(snipPID)"]
+    let pipe = Pipe()
+    heap.standardOutput = pipe
+    heap.standardError = pipe
+    try? heap.run()
+    let report = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    heap.waitUntilExit()
+    try? report.write(to: outDir.appending(path: "heap.txt"), atomically: true, encoding: .utf8)
+    check("heap 可讀取", heap.terminationStatus == 0 && report.contains("Physical footprint"))
+    // 面板與標註視窗都關閉後，原圖持有者應已釋放。
+    let names = ["CaptureSession", "EditorModel", "CanvasView", "EditorWindow", "SelectionView", "SpeedDialPanel"]
+    let alive = report.split(separator: "\n").filter { line in names.contains { line.contains($0) } }
+    for line in alive { print("INFO | heap | \(line)") }
+    print("INFO | heap | 符合的類別列數 \(alive.count)")
+}
+
+func testIdle() {
+    if dialRect != nil { closeDial() }
+    park(); pause(10_000)
+    let before = usage()
+    pause(60_000)
+    let after = usage()
+    let percent = (after.cpu - before.cpu) / 60 * 100
+    check("待機 CPU≈0%（60 秒）", percent < 0.5,
+          String(format: "%.3f%% 閒置喚醒 %llu 次 footprint %.1fMB", percent, after.wakeups - before.wakeups, after.footprint))
+}
+
+/// 每輪結束、面板關閉並靜置後量測。
+func rounds(_ count: Int, _ label: String, _ body: (Int) -> Bool) -> [Double] {
+    var samples: [Double] = [], failed = 0
+    for round in 1...count {
+        for i in 0..<10 {
+            requireFront()
+            if !body(i) { failed += 1 }
+        }
+        park(); pause(3000)
+        samples.append(usage().footprint)
+        print("INFO | \(label) 第 \(round) 輪 | footprint \(String(format: "%.1f", samples.last!))MB")
+    }
+    check("\(label)：\(count * 10) 次操作全部完成", failed == 0, "失敗 \(failed)")
+    return samples
+}
+/// 成長量小於一張全螢幕原圖（約 29MB）。漏掉任何一張原圖都會超過。
+func checkStable(_ name: String, _ samples: [Double], from: Int) {
+    let growth = samples.last! - samples[from]
+    let list = samples.map { String(format: "%.0f", $0) }.joined(separator: " ")
+    check(name, growth < 29, String(format: "第 %d 輪到最後成長 %.1fMB｜", from + 1, growth) + list)
+}
+
+/// 涵蓋 OCR、標註完成、全螢幕標註放棄、框選取消、視窗截圖。
+func mixedStep(_ i: Int) -> Bool {
+    switch i % 5 {
+    case 0: // 區域 → OCR
+        guard captureRegion(textStart, textEnd) != nil, dialRect != nil, recognize() != nil else { return false }
+        closeDial()
+    case 1: // 區域 → 標註完成
+        guard captureRegion(textStart, textEnd) != nil, dialRect != nil,
+              let canvas = openEditor(CGSize(width: 1520, height: 540)) else { return false }
+        tap("馬賽克"); canvas.stroke((20, 20), (700, 200))
+        let count = changeCount()
+        shortcut(36)
+        guard clipboard(after: count) != nil, waitFor(2000, { editorRect == nil }) != nil else { return false }
+        closeDial()
+    case 2: // 全螢幕 → 標註放棄
+        park()
+        let count = changeCount()
+        fullScreenKey()
+        guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { return false }
+        pause(200)
+        guard let canvas = openEditor(CGSize(width: screen.frame.width * S, height: H * S)) else { return false }
+        tap("框線"); canvas.stroke((400, 400), (900, 700))
+        shortcut(13, .maskCommand)
+        return waitFor(2000, { editorRect == nil }) != nil
+    case 3: // 框選取消
+        guard openOverlay() != nil else { return false }
+        pause(150); closeOverlay(); pause(150)
+    default: // 視窗截圖
+        let count = changeCount()
+        guard openOverlay() != nil else { return false }
+        pause(200); click(CGPoint(x: 250, y: 250))
+        guard clipboard(after: count) != nil else { return false }
+        closeDial()
+    }
+    return true
+}
+
+func testMemory() {
+    requireFront()
+    print("INFO | 起始 footprint | \(String(format: "%.1f", usage().footprint))MB")
+    let full = rounds(10, "全螢幕截圖") { _ in
+        let count = changeCount()
+        fullScreenKey()
+        let ok = clipboard(after: count) != nil
+        closeDial()
+        return ok
+    }
+    // 第 5 輪即第 50 次；之後再跑一倍確認沒有持續成長。
+    checkStable("記憶體：全螢幕 100 次不持續成長", full, from: 0)
+
+    show([("記憶體測試：標註與文字辨識", CGPoint(x: 30, y: 30))], size: 18)
+    let mixed = rounds(6, "混合流程", mixedStep)
+    checkStable("記憶體：混合流程 60 次不持續成長", mixed, from: 1)
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 其他 App 蓋在測試視窗上方的視窗會干擾取樣；只列擁有者與範圍，不讀標題。
+func foreignOverlays() -> [String] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    let area = CGRect(x: 0, y: 40, width: screen.frame.width, height: H - 120)
+    return list.compactMap { e in
+        guard let layer = e[kCGWindowLayer as String] as? Int, layer > 0,
+              let pid = e[kCGWindowOwnerPID as String] as? pid_t, pid != myPID, pid != snipPID,
+              let owner = e[kCGWindowOwnerName as String] as? String, !["Window Server", "Dock"].contains(owner),
+              let b = e[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
+              e[kCGWindowAlpha as String] as? Double ?? 1 > 0,
+              r.width > 20, r.height > 12, r.intersects(area) else { return nil }
+        return "\(owner) layer=\(layer) \(r)"
+    }
+}
+
+func run() {
+    pause(500)
+    guard bringToFront() else { check("測試視窗取得焦點", false, "中止"); finish() }
+    print("rss(start)=\(rss())")
+    let tests: [(String, () -> Void)] = [
+        ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
+        ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen),
+        ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
+        ("corners", testRoundedCorners), ("menu", testMenu), ("space", testFullScreenSpace),
+        ("latency", testLatency),
+    ]
+    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap)]
+    // 第二個之後的參數指定只跑哪些項目；未指定則執行 tests 全部。
+    let only = Set(CommandLine.arguments.dropFirst(2))
+    let selected = only.isEmpty ? tests : (tests + optional).filter { only.contains($0.0) }
+    for (name, test) in selected {
+        for window in foreignOverlays() { print("WARN | \(name) 開始時有其他 App 的覆蓋視窗 | \(window)") }
+        test()
+    }
+    pause(7000)
+    print("rss(end, idle)=\(rss())")
+    finish()
+}
+
+DispatchQueue.global().asyncAfter(deadline: .now() + 900) {
+    if overlayUp { escape() }
+    DispatchQueue.main.sync { restoreClipboard() }
+    print("TIMEOUT")
+    exit(2)
+}
+setvbuf(stdout, nil, _IOLBF, 0)
+Thread.detachNewThread { run() }
+app.run()

@@ -1,0 +1,137 @@
+import AppKit
+import Carbon.HIToolbox
+import Observation
+@preconcurrency import ScreenCaptureKit
+import SnipGoCore
+
+@Observable
+final class CaptureCoordinator {
+    private(set) var hotKeyErrors: [String] = []
+
+    /// 定格與框選期間忽略新的截圖要求。
+    private var isCapturing = false
+    private let hotKeys = HotKeyCenter()
+    private let overlay = SelectionOverlayController()
+    private let speedDial = SpeedDialController()
+    private let editor = EditorController()
+    private let clipboard = ClipboardWriter()
+
+    func start() {
+        register(kVK_ANSI_2, name: "⌘⇧2") { [weak self] in self?.captureSelection() }
+        register(kVK_ANSI_1, name: "⌘⇧1") { [weak self] in self?.captureFullScreen() }
+        Log.app.notice("launch: permission=\(PermissionGate.isGranted, privacy: .public) hotKeyErrors=\(self.hotKeyErrors.count, privacy: .public)")
+        if !PermissionGate.isGranted { PermissionGate.showGuide() }
+    }
+
+    func captureSelection() {
+        let started = ContinuousClock.now
+        guard begin() else { return }
+        let windows = ScreenCaptureService.selectableWindows()
+        let excluded = speedDial.dismiss()
+        Task {
+            do {
+                let content = try await ScreenCaptureService.shareableContent()
+                let contentMS = started.elapsedMS
+                let snapshots = try await ScreenCaptureService.captureDisplays(
+                    NSScreen.screens, content: content, excluding: excluded)
+                let captureMS = started.elapsedMS
+                overlay.show(snapshots, windows: windows) { result in
+                    self.handle(result, content: content)
+                }
+                CATransaction.flush()
+                Log.app.notice("freeze: content=\(contentMS, privacy: .public)ms capture=\(captureMS, privacy: .public)ms overlay=\(started.elapsedMS, privacy: .public)ms displays=\(snapshots.count, privacy: .public) windows=\(windows.count, privacy: .public)")
+            } catch {
+                isCapturing = false
+                fail(error)
+            }
+        }
+    }
+
+    func captureFullScreen() {
+        let started = ContinuousClock.now
+        guard let screen = NSScreen.underMouse, begin() else { return }
+        let excluded = speedDial.dismiss()
+        Task {
+            do {
+                let content = try await ScreenCaptureService.shareableContent()
+                let snapshot = try await ScreenCaptureService.captureDisplay(
+                    screen, content: content, excluding: excluded)
+                isCapturing = false
+                await deliver(snapshot.image, scale: snapshot.scale, since: started)
+            } catch {
+                isCapturing = false
+                fail(error)
+            }
+        }
+    }
+
+    private func handle(_ result: SelectionResult, content: SCShareableContent) {
+        let started = ContinuousClock.now
+        isCapturing = false
+        switch result {
+        case .cancelled:
+            break
+        case .region(let snapshot, let pixelRect):
+            guard let image = snapshot.image.cropping(to: pixelRect) else { return fail(CaptureError.noImage) }
+            Task { await deliver(image, scale: snapshot.scale, since: started) }
+        case .window(let snapshot, let window):
+            Task {
+                do {
+                    // overlay 剛關閉時立刻擷取，常拿到略微縮小、帶透明邊的畫面。
+                    try await Task.sleep(for: .milliseconds(100))
+                    let waited = started.elapsedMS
+                    let (image, scale) = try await ScreenCaptureService.captureWindow(id: window.id, content: content)
+                    Log.app.notice("window: waited=\(waited, privacy: .public)ms captured=\(started.elapsedMS, privacy: .public)ms")
+                    await deliver(image, scale: scale, since: started)
+                } catch {
+                    Log.app.error("window capture failed, using frozen frame: \(error.localizedDescription, privacy: .public)")
+                    guard let image = snapshot.crop(window.frame) else { return fail(error) }
+                    await deliver(image, scale: snapshot.scale, since: started)
+                }
+            }
+        }
+    }
+
+    private func begin() -> Bool {
+        guard !isCapturing else { return false }
+        guard PermissionGate.isGranted else {
+            PermissionGate.showGuide()
+            return false
+        }
+        isCapturing = true
+        return true
+    }
+
+    private func deliver(_ image: CGImage, scale: CGFloat, since started: ContinuousClock.Instant) async {
+        let session = CaptureSession(original: image, screenScale: scale, clipboard: clipboard)
+        do {
+            guard let encoded = try await session.copy() else { return }
+            Log.app.notice("clipboard: \(encoded.width, privacy: .public)x\(encoded.height, privacy: .public) bytes=\(encoded.data.count, privacy: .public) elapsed=\(started.elapsedMS, privacy: .public)ms")
+            showSpeedDial(session)
+        } catch {
+            fail(error)
+        }
+    }
+
+    private func showSpeedDial(_ session: CaptureSession) {
+        guard !isCapturing else { return }
+        speedDial.show(session) { [weak self] in self?.annotate(session) }
+    }
+
+    /// 標註完成後面板重新出現，供存檔、改格式或辨識已遮蔽的影像。
+    private func annotate(_ session: CaptureSession) {
+        speedDial.dismiss()
+        editor.show(session) { [weak self] in self?.showSpeedDial(session) }
+    }
+
+    private func fail(_ error: Error) {
+        NSSound.beep()
+        Log.app.error("capture failed: \(error.localizedDescription, privacy: .public)")
+    }
+
+    private func register(_ keyCode: Int, name: String, action: @escaping () -> Void) {
+        if !hotKeys.register(keyCode: keyCode, modifiers: cmdKey | shiftKey, action: action) {
+            hotKeyErrors.append("快捷鍵 \(name) 註冊失敗")
+        }
+    }
+}

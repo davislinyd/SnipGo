@@ -1,0 +1,5 @@
+// 固定簽章身分，避免重新建置後螢幕錄製權限失效。
+// Team ID 放在 Signing.local.xcconfig：DEVELOPMENT_TEAM = XXXXXXXXXX
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Apple Development
+#include? "Signing.local.xcconfig"
