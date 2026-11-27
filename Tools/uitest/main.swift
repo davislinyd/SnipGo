@@ -479,7 +479,7 @@ func testDialOutputs() {
     let titles = ["100%", "75%", "50%", "PNG", "JPG", "存檔", "標註", "OCR", "關閉"]
     let missing = titles.filter { button($0) == nil }
     check("面板按鈕齊全", missing.isEmpty && button("焦點測試") == nil, "缺少 \(missing)")
-    check("面板顯示尺寸", hasText("已複製 400 × 240"))
+    check("面板顯示格式與尺寸", hasText("已複製 PNG 400 × 240"))
     func heights(_ names: [String]) -> [CGFloat] {
         names.compactMap { title in
             guard let b = button(title), let value = attribute(b, kAXSizeAttribute) else { return nil }
@@ -513,6 +513,7 @@ func testDialOutputs() {
     check("切回 100% 與原始輸出位元組相同", full?.data == base.data)
 
     _ = apply("JPG", type: "public.jpeg", width: 400, height: 240)
+    check("切換格式後面板顯示新格式", waitFor(1000) { hasText("已複製 JPG 400 × 240") } != nil)
     check("JPG 時剪貼簿不含 PNG", onMain { pb.data(forType: .png) == nil }, "types=\(onMain { pb.types?.map(\.rawValue) ?? [] })")
     check("AppKit 可讀取 JPEG 剪貼簿", onMain { NSImage(pasteboard: pb) != nil })
     let pasted = onMain { () -> Bool in
@@ -579,6 +580,50 @@ func testSave() {
     check("存檔失敗顯示錯誤", waitFor(2000) { hasText("存檔失敗") } != nil)
     check("存檔失敗不寫檔、不動剪貼簿", savedFiles() == files && changeCount() == count)
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+}
+
+/// 全螢幕隨機雜訊：PNG 編碼約 350ms（M5），JPG 約 50ms。機器更快時「編碼超過門檻」一項可能不成立。
+func testEncodingProgress() {
+    requireFront()
+    let pw = Int(W * S), ph = Int(H * S)
+    let noise = onMain { () -> NSWindow in
+        let c = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: pw * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let words = c.data!.bindMemory(to: UInt64.self, capacity: pw * ph / 2)
+        var seed: UInt64 = 0x9E3779B97F4A7C15
+        for i in 0..<(pw * ph / 2) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; words[i] = seed }
+        let w = KeyWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let v = NSImageView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        v.imageScaling = .scaleAxesIndependently
+        v.image = NSImage(cgImage: c.makeImage()!, size: screen.frame.size)
+        w.contentView = v
+        w.isReleasedWhenClosed = false
+        w.level = .floating
+        w.orderFrontRegardless()
+        return w
+    }
+    defer { onMain { noise.orderOut(nil) } }
+    pause(300)
+    park()
+    let count = changeCount()
+    fullScreenKey()
+    guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else {
+        check("雜訊全螢幕截圖後出現面板", false); return
+    }
+    func watch(_ title: String, _ done: String) -> (shown: Bool, ms: Int?) {
+        guard press(title) else { return (false, nil) }
+        var shown = false
+        let ms = waitFor(3000) {
+            if hasText("編碼中…") { shown = true }
+            return hasText(done)
+        }
+        return (shown, ms)
+    }
+    let jpg = watch("JPG", "已複製 JPG")
+    check("短編碼不顯示「編碼中…」", jpg.ms != nil && !jpg.shown, "\(jpg.ms ?? -1)ms")
+    let png = watch("PNG", "已複製 PNG")
+    check("編碼超過門檻", (png.ms ?? 0) > 250, "\(png.ms ?? -1)ms")
+    check("長編碼顯示「編碼中…」，完成後換成結果", png.ms != nil && png.shown && !hasText("編碼中…"))
 }
 
 func testDialLifetime() {
@@ -1055,7 +1100,7 @@ func testAnnotate() {
     } else { check("擷取預覽畫面", false) }
     save(out.image, "annotated.png")
     check("完成後關窗、焦點還給原 App", waitFor(2000) { editorRect == nil && frontmostIsMe() } != nil)
-    check("完成後面板重新出現", waitFor(1500) { dialRect != nil } != nil && hasText("已複製 1520 × 540"))
+    check("完成後面板重新出現", waitFor(1500) { dialRect != nil } != nil && hasText("已複製 PNG 1520 × 540"))
     pause(200)
     let typedBefore = onMain { keyCount }
     key(124); pause(200)
@@ -1855,7 +1900,7 @@ func run() {
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),
     ]
-    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery)]
+    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery), ("progress", testEncodingProgress)]
     // 第二個之後的參數指定只跑哪些項目；未指定則執行 tests 全部。
     let only = Set(CommandLine.arguments.dropFirst(2))
     let selected = only.isEmpty ? tests : (tests + optional).filter { only.contains($0.0) }

@@ -13,6 +13,8 @@ struct SessionStatus: Equatable {
 final class CaptureSession {
     /// 縮圖的像素上限。
     static let thumbnailLimit = CGSize(width: 512, height: 300)
+    /// 編碼超過此時間才顯示「編碼中…」。
+    static let progressDelay = Duration.milliseconds(200)
 
     private(set) var recipe = EditRecipe()
     private(set) var status: SessionStatus?
@@ -21,6 +23,8 @@ final class CaptureSession {
     private(set) var recognizedText: String?
     /// 含目前標註的預覽；產生中為 nil。
     private(set) var thumbnail: CGImage?
+    /// 最近一次複製的延遲進度提示；被更新的複製或 OCR 取代時取消，以免蓋掉它們的狀態。
+    private var pendingProgress: Task<Void, Error>?
 
     let original: CGImage
     let screenScale: CGFloat
@@ -39,9 +43,19 @@ final class CaptureSession {
     /// 依目前設定寫入剪貼簿。回傳 nil 代表已被更新的要求取代。
     @discardableResult
     func copy() async throws -> EncodedImage? {
+        let recipe = recipe
+        // 大圖 PNG 可能要數百毫秒，期間剪貼簿仍是舊內容；短於門檻不顯示，避免狀態列閃爍。
+        pendingProgress?.cancel()
+        let progress = Task {
+            try await Task.sleep(for: Self.progressDelay)
+            status = SessionStatus(kind: .progress, message: "編碼中…")
+        }
+        pendingProgress = progress
+        defer { progress.cancel() }
         guard let encoded = try await clipboard.write(original, recipe: recipe, screenScale: screenScale)
         else { return nil }
-        status = SessionStatus(kind: .success, message: "已複製 \(encoded.width) × \(encoded.height)")
+        let format = recipe.format.fileExtension.uppercased()
+        status = SessionStatus(kind: .success, message: "已複製 \(format) \(encoded.width) × \(encoded.height)")
         return encoded
     }
 
@@ -87,6 +101,7 @@ final class CaptureSession {
     func recognizeText() {
         guard !isRecognizing else { return }
         isRecognizing = true
+        pendingProgress?.cancel()
         recognizedText = nil
         status = SessionStatus(kind: .progress, message: "辨識中…")
         let started = ContinuousClock.now
