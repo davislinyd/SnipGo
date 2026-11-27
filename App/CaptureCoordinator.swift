@@ -14,6 +14,7 @@ final class CaptureCoordinator {
     private let overlay = SelectionOverlayController()
     private let speedDial = SpeedDialController()
     private let editor = EditorController()
+    private let textEditor = TextEditorController()
     private let clipboard = ClipboardWriter()
 
     func start() {
@@ -125,7 +126,16 @@ final class CaptureCoordinator {
 
     private func showSpeedDial(_ session: CaptureSession) {
         guard !isCapturing else { return }
-        speedDial.show(session) { [weak self] in self?.annotate(session) }
+        speedDial.show(
+            session,
+            onAnnotate: { [weak self] in self?.annotate(session) },
+            onEditText: { [weak self] in self?.editText(session) })
+    }
+
+    private func editText(_ session: CaptureSession) {
+        guard let text = session.recognizedText else { return }
+        speedDial.dismiss()
+        textEditor.show(text, clipboard: clipboard)
     }
 
     /// 標註完成後面板重新出現，供存檔、改格式或辨識已遮蔽的影像。

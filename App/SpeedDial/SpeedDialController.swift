@@ -13,7 +13,7 @@ final class SpeedDialController {
     private var fading: [NSPanel] = []
     private var countdown: Task<Void, Never>?
 
-    func show(_ session: CaptureSession, onAnnotate: @escaping () -> Void) {
+    func show(_ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void) {
         dismiss()
         let panel = SpeedDialPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -26,7 +26,8 @@ final class SpeedDialController {
         panel.animationBehavior = .none
 
         let content = FirstMouseHostingView(rootView: SpeedDialView(
-            session: session, onAnnotate: onAnnotate, onClose: { [weak self] in self?.close() }))
+            session: session, onAnnotate: onAnnotate, onEditText: onEditText,
+            onClose: { [weak self] in self?.close() }))
         let size = content.fittingSize
         panel.contentView = content
         self.panel = panel

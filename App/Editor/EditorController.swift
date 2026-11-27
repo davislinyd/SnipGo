@@ -11,7 +11,6 @@ final class EditorController {
     private var model: EditorModel?
     private var session: CaptureSession?
     private var onCommit: () -> Void = {}
-    private var previousApp: NSRunningApplication?
     /// 各工具的設定記到 App 結束。
     private var settings = ToolSettings()
     private var isCommitting = false
@@ -22,7 +21,6 @@ final class EditorController {
 
     /// 若已有開著的舞台，其內容放棄。
     func show(_ session: CaptureSession, onCommit: @escaping () -> Void) {
-        if let front = NSWorkspace.shared.frontmostApplication, front != .current { previousApp = front }
         close()
         guard let (screen, source) = Self.placement(of: session) else { return }
 
@@ -76,7 +74,7 @@ final class EditorController {
         self.session = session
         self.onCommit = onCommit
 
-        NSApp.activate()
+        AppFocus.take()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(canvas)
         let start = source.map { CGRect(origin: $0, size: natural) } ?? layout.image
@@ -156,7 +154,7 @@ final class EditorController {
                 // 寫入期間舞台可能已被關閉或換成另一張。
                 guard self.panel === panel else { return }
                 close()
-                returnFocus()
+                AppFocus.giveBack()
                 completion()
             } catch {
                 NSSound.beep()
@@ -168,7 +166,7 @@ final class EditorController {
 
     private func discard() {
         close()
-        returnFocus()
+        AppFocus.giveBack()
     }
 
     /// 有未儲存的修改時，第一次 Esc 只提醒。
@@ -195,12 +193,6 @@ final class EditorController {
         escapeArmed = nil
     }
 
-    private func returnFocus() {
-        guard let app = previousApp, !app.isTerminated else { return }
-        NSApp.yieldActivation(to: app)
-        app.activate()
-    }
-
     private func handleKey(_ event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter: commit()
@@ -216,24 +208,12 @@ final class EditorController {
     }
 
     private func handleShortcut(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        guard flags == .command || flags == [.command, .shift],
-              let key = event.charactersIgnoringModifiers?.lowercased()
-        else { return false }
-        let isShifted = flags.contains(.shift)
+        guard let (key, isShifted) = event.commandShortcut else { return false }
 
         // 文字輸入中，編輯快捷鍵交給輸入欄位。
-        if let editor = panel?.firstResponder as? NSTextView {
-            let action: Selector? = switch (key, isShifted) {
-            case ("c", false): #selector(NSText.copy(_:))
-            case ("v", false): #selector(NSText.paste(_:))
-            case ("x", false): #selector(NSText.cut(_:))
-            case ("a", false): #selector(NSText.selectAll(_:))
-            case ("z", false): Selector(("undo:"))
-            case ("z", true): Selector(("redo:"))
-            default: nil
-            }
-            if let action { return NSApp.sendAction(action, to: nil, from: editor) }
+        if let editor = panel?.firstResponder as? NSTextView,
+           let handled = editor.performEditingShortcut(key, isShifted: isShifted) {
+            return handled
         }
 
         switch (key, isShifted) {

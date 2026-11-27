@@ -305,7 +305,7 @@ func check(_ name: String, _ ok: Bool, _ detail: String = "") {
 }
 func finish() -> Never {
     closeOverlay()
-    if editorRect != nil, frontmostIsSnip() { key(13, .maskCommand) }
+    if editorRect != nil || textEditorRect != nil, frontmostIsSnip() { key(13, .maskCommand) }
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: saveDir.path(percentEncoded: false))
     onMain { restoreClipboard() }
     print("pass=\(passes) fail=\(failures)")
@@ -766,6 +766,157 @@ func testOCRBehaviour() {
         park()
         check("辨識後面板仍會消失", waitFor(9000) { dialRect == nil } != nil)
     } else { check("辨識後消失", false) }
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 文字編輯視窗與面板同為 floating 層級，以寬度區分。
+var textEditorRect: CGRect? { windowRects(pid: snipPID, layer: 3).first { $0.width > 340 } }
+var editorValue: String? {
+    find(AXUIElementCreateApplication(snipPID)) { attribute($0, kAXRoleAttribute) as? String == kAXTextAreaRole }
+        .flatMap { attribute($0, kAXValueAttribute) as? String }
+}
+/// 只在編輯視窗在前景時送事件。
+func textKey(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    if textEditorRect == nil || !frontmostIsSnip() { check("文字編輯視窗在前景", false, "中止"); finish() }
+    key(code, flags); pause(250)
+}
+func clickInEditor(_ title: String) -> Bool {
+    guard let rect = textEditorRect, let b = button(title), let p = center(b), rect.contains(p) else {
+        check("找到編輯視窗按鈕 \(title)", false); return false
+    }
+    click(p); pause(250)
+    return true
+}
+func closed() -> Bool { waitFor(2000) { textEditorRect == nil && frontmostIsMe() } != nil }
+
+func testTextEditing() {
+    requireFront()
+    // 沒有文字就不提供編輯。
+    if captureRegion(CGPoint(x: 950, y: 210), CGPoint(x: 1150, y: 320)) != nil, dialRect != nil {
+        check("OCR 前沒有編輯文字鈕", button("編輯文字") == nil)
+        press("OCR")
+        check("找不到文字時沒有編輯文字鈕", waitFor(20000) { hasText("找不到文字") } != nil && button("編輯文字") == nil)
+        press("關閉")
+    } else { check("空白影像", false) }
+
+    show(stacked(["訂單編號 A-2026-1127", "付款狀態 已完成"], spacing: 40), size: 18)
+    /// 截圖 → OCR → 按「編輯文字」；回傳辨識結果。
+    func open() -> String? {
+        requireFront()
+        guard captureRegion(textStart, textEnd) != nil, dialRect != nil, let result = recognize(),
+              waitFor(1000, { button("編輯文字") != nil }) != nil else { return nil }
+        guard press("編輯文字"),
+              waitFor(3000, { textEditorRect != nil && frontmostIsSnip() && editorValue != nil }) != nil else { return nil }
+        pause(400)
+        return result.text
+    }
+
+    guard captureRegion(textStart, textEnd) != nil, dialRect != nil, let first = recognize() else { check("編輯：OCR", false); return }
+    check("辨識成功出現編輯文字鈕", waitFor(1000) { button("編輯文字") != nil } != nil && dialRect?.width == 280)
+    if let r = dialRect { park(); pause(200); screenshot(r.insetBy(dx: -24, dy: -24).intersection(screen.frame), "dial-edit.png") }
+    var count = changeCount(); press("50%"); _ = clipboard(after: count)
+    check("改縮放後仍可編輯", button("編輯文字") != nil)
+    count = changeCount()
+    press("編輯文字")
+    guard waitFor(3000, { textEditorRect != nil && frontmostIsSnip() && editorValue != nil }) != nil else { check("開啟文字編輯視窗", false); return }
+    pause(400)
+    check("開啟編輯視窗時面板關閉", windowRects(pid: snipPID, layer: 3).count == 1)
+    check("編輯視窗帶入辨識結果、不動剪貼簿", editorValue == first.text && changeCount() == count, editorValue?.replacingOccurrences(of: "\n", with: " / ") ?? "nil")
+    if let r = textEditorRect { screenshot(r, "text-editor.png") }
+
+    // 開啟後焦點就在文字欄位：直接 ⌘A、⌘C。
+    textKey(0, .maskCommand); textKey(8, .maskCommand)
+    check("⌘A、⌘C 複製欄位文字", pasteboardText() == first.text && textEditorRect != nil)
+    onMain { pb.clearContents(); pb.setString("修正後的文字\n第二行", forType: .string) }
+    textKey(9, .maskCommand)
+    check("⌘V 取代選取文字", editorValue == "修正後的文字\n第二行", editorValue ?? "nil")
+    textKey(6, .maskCommand)
+    check("⌘Z 復原", editorValue == first.text, editorValue ?? "nil")
+    textKey(6, [.maskCommand, .maskShift])
+    check("⌘⇧Z 重做", editorValue == "修正後的文字\n第二行", editorValue ?? "nil")
+    textKey(0, .maskCommand); textKey(7, .maskCommand)
+    check("⌘X 剪下", editorValue == "" && pasteboardText() == "修正後的文字\n第二行", editorValue ?? "nil")
+    count = changeCount()
+    textKey(36, .maskCommand)
+    check("文字為空時不能複製", textEditorRect != nil && changeCount() == count)
+    textKey(9, .maskCommand)
+    textKey(36) // 一般 Return 只換行
+    check("Return 換行、不關窗", editorValue == "修正後的文字\n第二行\n" && textEditorRect != nil, editorValue ?? "nil")
+    onMain { pb.clearContents(); pb.setString("其他內容", forType: .string) }
+    count = changeCount()
+    textKey(36, .maskCommand)
+    check("⌘Return 寫入修改後文字", waitFor(2000) { changeCount() != count && pasteboardText() == "修正後的文字\n第二行\n" } != nil, pasteboardText() ?? "nil")
+    check("複製後關窗、焦點交回、無面板", closed() && waitFor(500) { dialRect == nil } != nil)
+    pause(200)
+    let typed = onMain { keyCount }
+    key(124); pause(200)
+    check("完成後打字進原視窗", onMain { keyCount } == typed + 1)
+
+    if open() != nil {
+        textKey(7) // x：未選取時插入字元
+        count = changeCount()
+        if clickInEditor("複製") {
+            check("複製鈕寫入剪貼簿", waitFor(2000) { changeCount() != count && pasteboardText()?.contains("x") == true } != nil && closed())
+        }
+    } else { check("開啟編輯（複製鈕）", false) }
+
+    for label in ["Esc（無修改）", "Esc（有修改）", "⌘W", "取消鈕", "紅色關閉鈕"] {
+        guard let text = open() else { check("開啟編輯（\(label)）", false); continue }
+        if label != "Esc（無修改）" { textKey(7) }
+        count = changeCount()
+        switch label {
+        case "Esc（無修改）": textKey(53)
+        case "Esc（有修改）":
+            textKey(53)
+            check("有修改時第一次 Esc 只提醒", textEditorRect != nil && hasText("再按一次 Esc"))
+            textKey(7)
+            check("再修改後提示消失", !hasText("再按一次 Esc") && editorValue != text)
+            textKey(53)
+            check("修改後 Esc 重新提醒", textEditorRect != nil && hasText("再按一次 Esc"))
+            textKey(53)
+        case "⌘W": textKey(13, .maskCommand)
+        case "取消鈕": _ = clickInEditor("取消")
+        default:
+            let close = find(AXUIElementCreateApplication(snipPID)) { attribute($0, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole }
+            if let p = close.flatMap(center), textEditorRect?.contains(p) == true { click(p) } else { check("找到關閉鈕", false) }
+        }
+        check("\(label) 放棄：關窗、還焦點、不寫剪貼簿", closed() && changeCount() == count && pasteboardText() == text)
+    }
+
+    // 編輯中截圖：視窗保留，新面板照常出現；從編輯中開標註後焦點仍交回原 App。
+    if open() != nil {
+        textKey(7)
+        let edited = editorValue
+        count = changeCount()
+        fullScreenKey()
+        check("編輯中可截圖且視窗保留", clipboard(after: count) != nil && waitFor(1500) { windowRects(pid: snipPID, layer: 3).count == 2 } != nil && editorValue == edited)
+        pause(400)
+        if let card = windowRects(pid: snipPID, layer: 3).first(where: { $0.width == 280 }), let b = button("標註"), let p = center(b), card.contains(p) {
+            click(p)
+            if waitFor(3000, { editorRect != nil && frontmostIsSnip() }) != nil {
+                pause(400)
+                shortcut(13, .maskCommand)
+                check("編輯中開標註再放棄：焦點交回原 App", waitFor(2000) { editorRect == nil && frontmostIsMe() } != nil)
+            } else { check("編輯中開標註", false) }
+        } else { check("編輯中找到新面板", false) }
+        if let r = textEditorRect {
+            click(CGPoint(x: r.midX, y: r.midY)); pause(300)
+            textKey(13, .maskCommand)
+            check("返回後仍可關閉編輯視窗", closed())
+        } else { check("編輯視窗仍在", false) }
+    } else { check("開啟編輯（截圖）", false) }
+
+    // 套用標註後舊文字失效，避免取得遮蔽前內容。
+    requireFront()
+    if captureRegion(textStart, textEnd) != nil, dialRect != nil, recognize() != nil,
+       let canvas = openEditor(CGSize(width: 1520, height: 540)) {
+        tap("馬賽克"); canvas.stroke((20, 20), (900, 200))
+        count = changeCount()
+        shortcut(36)
+        _ = clipboard(after: count)
+        check("套用標註後編輯文字鈕消失", waitFor(2000) { editorRect == nil && dialRect != nil } != nil && button("編輯文字") == nil)
+        pause(300); press("關閉")
+    } else { check("標註後清除辨識文字", false) }
     onMain { textWindow.orderOut(nil) }
 }
 
@@ -1559,6 +1710,14 @@ func testHeap() {
     show([("記憶體測試：標註與文字辨識", CGPoint(x: 30, y: 30))], size: 18)
     let failed = (0..<10).filter { i in requireFront(); return !mixedStep(i) }.count
     check("混合流程 10 次完成", failed == 0, "失敗 \(failed)")
+    // 文字編輯視窗開啟後取消。
+    requireFront()
+    if captureRegion(textStart, textEnd) != nil, dialRect != nil, recognize() != nil,
+       waitFor(1000, { button("編輯文字") != nil }) != nil, press("編輯文字"),
+       waitFor(3000, { textEditorRect != nil && frontmostIsSnip() }) != nil {
+        pause(300); textKey(13, .maskCommand)
+        check("heap：文字編輯視窗開關", closed())
+    } else { check("heap：開啟文字編輯視窗", false) }
     onMain { textWindow.orderOut(nil) }
     park(); pause(3000)
 
@@ -1574,7 +1733,7 @@ func testHeap() {
     try? report.write(to: outDir.appending(path: "heap.txt"), atomically: true, encoding: .utf8)
     check("heap 可讀取", heap.terminationStatus == 0 && report.contains("Physical footprint"))
     // 面板與標註畫面都關閉後，原圖持有者應已釋放。
-    let names = ["CaptureSession", "EditorModel", "CanvasView", "StagePanel", "SelectionView", "SpeedDialPanel"]
+    let names = ["CaptureSession", "EditorModel", "CanvasView", "StagePanel", "SelectionView", "SpeedDialPanel", "TextEditorWindow", "TextDraft"]
     let alive = report.split(separator: "\n").filter { line in names.contains { line.contains($0) } }
     for line in alive { print("INFO | heap | \(line)") }
     print("INFO | heap | 符合的類別列數 \(alive.count)")
@@ -1690,7 +1849,7 @@ func run() {
     print("rss(start)=\(rss())")
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
-        ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour),
+        ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
         ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("layers", testLayers),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),

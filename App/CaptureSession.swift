@@ -17,6 +17,8 @@ final class CaptureSession {
     private(set) var recipe = EditRecipe()
     private(set) var status: SessionStatus?
     private(set) var isRecognizing = false
+    /// 最近一次辨識出的文字，供編輯；重新辨識或標註改變時清除。
+    private(set) var recognizedText: String?
     /// 含目前標註的預覽；產生中為 nil。
     private(set) var thumbnail: CGImage?
 
@@ -56,6 +58,8 @@ final class CaptureSession {
     /// 套用標註並寫入剪貼簿；寫入失敗時保留原本的標註。
     func apply(_ layers: [AnnotationLayer]) async throws {
         let previous = recipe.layers
+        // 舊文字可能含新馬賽克要遮蔽的內容。
+        if layers != previous { recognizedText = nil }
         recipe.layers = layers
         refreshThumbnail()
         do {
@@ -83,6 +87,7 @@ final class CaptureSession {
     func recognizeText() {
         guard !isRecognizing else { return }
         isRecognizing = true
+        recognizedText = nil
         status = SessionStatus(kind: .progress, message: "辨識中…")
         let started = ContinuousClock.now
         let layers = recipe.layers
@@ -95,6 +100,7 @@ final class CaptureSession {
                 guard let text = try await clipboard.writeText({ try await TextRecognizer.recognize(image) })
                 else { return }
                 let count = text.count { !$0.isWhitespace }
+                recognizedText = count == 0 ? nil : text
                 status = count == 0
                     ? SessionStatus(kind: .info, message: "找不到文字")
                     : SessionStatus(kind: .success, message: "已複製 \(count) 字")

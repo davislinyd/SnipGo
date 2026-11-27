@@ -8,12 +8,13 @@ struct SpeedDialView: View {
 
     let session: CaptureSession
     let onAnnotate: () -> Void
+    let onEditText: () -> Void
     let onClose: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
             preview
-            StatusRow(status: session.status)
+            StatusRow(status: session.status, onEditText: session.recognizedText == nil ? nil : onEditText)
             HStack {
                 SegmentGroup {
                     ForEach(OutputScale.allCases, id: \.self) { scale in
@@ -77,6 +78,8 @@ struct SpeedDialView: View {
 
 private struct StatusRow: View {
     let status: SessionStatus?
+    /// 有可編輯的辨識文字時才提供。
+    let onEditText: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -92,6 +95,10 @@ private struct StatusRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(status?.message ?? "")
+            if let onEditText {
+                OptionButton("編輯文字", action: onEditText)
+                    .background(.quaternary, in: .capsule)
+            }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 18)
