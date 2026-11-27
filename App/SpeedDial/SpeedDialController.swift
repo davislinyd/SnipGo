@@ -2,11 +2,15 @@ import AppKit
 import SnipGoCore
 import SwiftUI
 
-/// 不搶焦點的浮動面板，只用滑鼠操作。
+/// 螢幕右下角的浮動面板，不搶焦點，只用滑鼠操作。
 final class SpeedDialController {
     private static let lifetime = Duration.seconds(6)
+    private static let margin: CGFloat = 16
+    private static let slide: CGFloat = 24
 
     private var panel: NSPanel?
+    /// 淡出中的面板仍在畫面上，下一次擷取要一併排除。
+    private var fading: [NSPanel] = []
     private var countdown: Task<Void, Never>?
 
     func show(_ session: CaptureSession, onAnnotate: @escaping () -> Void) {
@@ -19,30 +23,66 @@ final class SpeedDialController {
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.animationBehavior = .none
 
         let content = FirstMouseHostingView(rootView: SpeedDialView(
-            session: session, onAnnotate: onAnnotate, onClose: { [weak self] in self?.dismiss() }))
+            session: session, onAnnotate: onAnnotate, onClose: { [weak self] in self?.close() }))
         let size = content.fittingSize
         panel.contentView = content
-        if let screen = NSScreen.underMouse {
-            let origin = Geometry.panelOrigin(near: NSEvent.mouseLocation, size: size, visibleFrame: screen.visibleFrame)
-            panel.setFrame(NSRect(origin: origin, size: size), display: true)
-        }
-        panel.orderFrontRegardless()
         self.panel = panel
+        present(panel, size: size)
         startCountdown(for: panel, session: session)
     }
 
-    /// 回傳剛關閉的視窗編號，供下一次擷取排除。
+    /// 立即移除所有面板，回傳視窗編號供下一次擷取排除。
     @discardableResult
     func dismiss() -> Set<CGWindowID> {
         countdown?.cancel()
         countdown = nil
-        guard let panel else { return [] }
-        let ids: Set<CGWindowID> = panel.windowNumber > 0 ? [CGWindowID(panel.windowNumber)] : []
-        panel.orderOut(nil)
-        self.panel = nil
+        let panels = fading + [panel].compactMap { $0 }
+        let ids = Set(panels.filter { $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) })
+        panels.forEach { $0.orderOut(nil) }
+        panel = nil
+        fading = []
         return ids
+    }
+
+    /// 逾時或按關閉鈕：淡出。
+    private func close() {
+        countdown?.cancel()
+        countdown = nil
+        guard let panel else { return }
+        self.panel = nil
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return panel.orderOut(nil) }
+        fading.append(panel)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            panel.animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated { [weak self] in
+                panel.orderOut(nil)
+                self?.fading.removeAll { $0 === panel }
+            }
+        }
+    }
+
+    private func present(_ panel: NSPanel, size: CGSize) {
+        guard let screen = NSScreen.underMouse else { return }
+        let origin = Geometry.cornerOrigin(size: size, in: screen.visibleFrame, margin: Self.margin)
+        let target = NSRect(origin: origin, size: size)
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.setFrame(target, display: true)
+            return panel.orderFrontRegardless()
+        }
+        panel.setFrame(target.offsetBy(dx: Self.slide, dy: 0), display: true)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+            panel.animator().alphaValue = 1
+        }
     }
 
     /// 游標停在面板上或正在辨識文字時暫停倒數。
@@ -59,7 +99,7 @@ final class SpeedDialController {
                 }
                 last = now
             }
-            self?.dismiss()
+            self?.close()
         }
     }
 }

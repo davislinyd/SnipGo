@@ -23,12 +23,20 @@ struct MenuContent: View {
     let coordinator: CaptureCoordinator
 
     var body: some View {
-        Button("框選／視窗截圖　⌘⇧2") { coordinator.captureSelection() }
-        Button("全螢幕截圖　⌘⇧1") { coordinator.captureFullScreen() }
-        ForEach(coordinator.hotKeyErrors, id: \.self) { Text($0) }
-        Divider()
-        Button("存檔資料夾…") { FileSaver.chooseFolder() }
-        Button("螢幕錄製權限…") { PermissionGate.showGuide() }
-        Button("結束 SnipGo") { NSApp.terminate(nil) }
+        // 快捷鍵由 HotKeyCenter 全域註冊，這裡只供顯示。
+        Section {
+            Button("框選／視窗截圖", systemImage: "rectangle.dashed") { coordinator.captureSelection() }
+                .keyboardShortcut("2", modifiers: [.command, .shift])
+            Button("全螢幕截圖", systemImage: "display") { coordinator.captureFullScreen() }
+                .keyboardShortcut("1", modifiers: [.command, .shift])
+            ForEach(coordinator.hotKeyErrors, id: \.self) { Label($0, systemImage: "exclamationmark.triangle") }
+        }
+        Section {
+            Button("存檔資料夾…", systemImage: "folder") { FileSaver.chooseFolder() }
+            Button("螢幕錄製權限…", systemImage: "lock.shield") { PermissionGate.showGuide() }
+        }
+        Section {
+            Button("結束 SnipGo", systemImage: "power") { NSApp.terminate(nil) }
+        }
     }
 }

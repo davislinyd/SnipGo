@@ -38,23 +38,22 @@ struct GeometryTests {
     }
 
     // AppKit 座標：原點在左下，y 向上。
-    @Test func panelSitsBelowRightOfCursor() {
-        let origin = Geometry.panelOrigin(
-            near: CGPoint(x: 400, y: 400), size: CGSize(width: 200, height: 40), visibleFrame: bounds)
-        #expect(origin == CGPoint(x: 412, y: 348))
+    @Test func cornerOriginSitsAtBottomRightWithMargin() {
+        let origin = Geometry.cornerOrigin(
+            size: CGSize(width: 280, height: 300), in: CGRect(x: 0, y: 70, width: 1710, height: 1000), margin: 16)
+        #expect(origin == CGPoint(x: 1414, y: 86))
     }
 
-    @Test func panelFlipsWhenItWouldLeaveTheScreen() {
-        let origin = Geometry.panelOrigin(
-            near: CGPoint(x: 990, y: 10), size: CGSize(width: 200, height: 40), visibleFrame: bounds)
-        #expect(origin == CGPoint(x: 778, y: 22))
+    @Test func cornerOriginFollowsOffsetScreen() {
+        let origin = Geometry.cornerOrigin(
+            size: CGSize(width: 280, height: 300), in: CGRect(x: -1920, y: -200, width: 1920, height: 1080), margin: 16)
+        #expect(origin == CGPoint(x: -296, y: -184))
     }
 
-    @Test func panelStaysInsideOffsetScreen() {
-        let screen = CGRect(x: -1920, y: 100, width: 1920, height: 1000)
-        let origin = Geometry.panelOrigin(
-            near: CGPoint(x: -2000, y: 2000), size: CGSize(width: 200, height: 40), visibleFrame: screen)
-        #expect(screen.contains(CGRect(origin: origin, size: CGSize(width: 200, height: 40))))
+    @Test func cornerOriginKeepsOversizedPanelAnchoredInsideScreen() {
+        let origin = Geometry.cornerOrigin(
+            size: CGSize(width: 280, height: 300), in: CGRect(x: 0, y: 0, width: 200, height: 200), margin: 16)
+        #expect(origin == .zero)
     }
 
     @Test func fitRectCentersWithoutExceedingMaxScale() {

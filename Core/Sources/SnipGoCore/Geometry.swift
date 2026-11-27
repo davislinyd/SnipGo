@@ -41,14 +41,10 @@ public enum Geometry {
             y: min(max((point.y - displayed.minY) * imageSize.height / displayed.height, 0), imageSize.height))
     }
 
-    /// AppKit 座標（原點左下）。預設在游標右下方，放不下就翻到另一側，最後限制在可見範圍內。
-    public static func panelOrigin(near point: CGPoint, size: CGSize, visibleFrame: CGRect, gap: CGFloat = 12) -> CGPoint {
-        var x = point.x + gap
-        var y = point.y - gap - size.height
-        if x + size.width > visibleFrame.maxX { x = point.x - gap - size.width }
-        if y < visibleFrame.minY { y = point.y + gap }
-        return CGPoint(
-            x: min(max(x, visibleFrame.minX), visibleFrame.maxX - size.width),
-            y: min(max(y, visibleFrame.minY), visibleFrame.maxY - size.height))
+    /// AppKit 座標（原點左下）：靠 `visibleFrame` 右下角，放不下時仍留在螢幕內。
+    public static func cornerOrigin(size: CGSize, in visibleFrame: CGRect, margin: CGFloat) -> CGPoint {
+        CGPoint(
+            x: max(visibleFrame.maxX - size.width - margin, visibleFrame.minX),
+            y: max(min(visibleFrame.minY + margin, visibleFrame.maxY - size.height), visibleFrame.minY))
     }
 }

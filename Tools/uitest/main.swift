@@ -16,7 +16,9 @@ guard let snip = NSRunningApplication.runningApplications(withBundleIdentifier: 
 let snipPID = snip.processIdentifier
 let myPID = getpid()
 let screen = NSScreen.screens[0]
+let W = screen.frame.width
 let H = screen.frame.height
+guard W >= 1470, H >= 956 else { print("主螢幕至少需要 1470×956，目前 \(Int(W))×\(Int(H))"); exit(2) }
 let S = screen.backingScaleFactor
 
 // MARK: - 測試視窗（座標一律用 CG：原點左上）
@@ -56,11 +58,11 @@ let winB = window(
     CGRect(x: 650, y: 450, width: 300, height: 250), style: [.borderless],
     blocks: [(CGRect(x: 0, y: 0, width: 300, height: 250), magenta)])
 let titled = window(
-    CGRect(x: 300, y: 750, width: 500, height: 250), style: [.titled, .resizable],
+    CGRect(x: 300, y: 700, width: 500, height: 220), style: [.titled, .resizable],
     blocks: [(CGRect(x: 0, y: 0, width: 4000, height: 3000), cyan)])
 titled.collectionBehavior = [.fullScreenPrimary]
 let typing = NSWindow(
-    contentRect: appKit(CGRect(x: 1150, y: 700, width: 400, height: 200)),
+    contentRect: appKit(CGRect(x: 820, y: 700, width: 340, height: 200)),
     styleMask: [.titled], backing: .buffered, defer: false)
 typing.title = "SnipGo 打字測試"
 typing.isReleasedWhenClosed = false
@@ -69,7 +71,7 @@ typing.contentView = textView
 
 var keyCount = 0
 NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-    if e.keyCode == 0 { keyCount += 1 }
+    if e.keyCode == 124 { keyCount += 1 }
     return e
 }
 
@@ -118,7 +120,7 @@ func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left) {
     e.flags = []
     e.post(tap: .cghidEventTap)
 }
-let parking = CGPoint(x: 80, y: 950)
+let parking = CGPoint(x: 80, y: H - 80)
 func park() { mouse(.mouseMoved, parking); pause(80) }
 func windowRects(pid: pid_t, layer: Int) -> [CGRect] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -244,6 +246,47 @@ func press(_ title: String) -> Bool {
     return true
 }
 
+func elementFrame(_ description: String) -> CGRect? {
+    guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == description }),
+          let p = attribute(e, kAXPositionAttribute), let s = attribute(e, kAXSizeAttribute) else { return nil }
+    var point = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &point)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return CGRect(origin: point, size: size)
+}
+/// 螢幕指定範圍存成 PNG。呼叫端須確認範圍內只有測試內容。
+@discardableResult
+func screenshot(_ area: CGRect, _ name: String) -> CGImage? {
+    guard !area.isEmpty, CGRect(x: 0, y: 0, width: W, height: H).contains(area) else { return nil }
+    let url = outDir.appending(path: name)
+    let shot = Process()
+    shot.executableURL = URL(filePath: "/usr/sbin/screencapture")
+    shot.arguments = ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", url.path(percentEncoded: false)]
+    try? shot.run()
+    shot.waitUntilExit()
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)
+}
+/// 兩張圖縮成同樣大小後，每個色版的平均差異（0–255）。
+func meanDifference(_ a: CGImage, _ b: CGImage) -> Double {
+    func bytes(_ image: CGImage) -> [UInt8] {
+        var buffer = [UInt8](repeating: 0, count: 64 * 32 * 4)
+        buffer.withUnsafeMutableBytes { raw in
+            let context = CGContext(
+                data: raw.baseAddress, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 64 * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 32))
+        }
+        return buffer
+    }
+    return Double(zip(bytes(a), bytes(b)).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(64 * 32 * 4)
+}
+/// 面板應固定在可見範圍右下角、邊距 16。
+func isAtBottomRight(_ r: CGRect) -> Bool {
+    abs(r.maxX - (visible.maxX - 16)) <= 1 && abs(r.maxY - (H - visible.minY - 16)) <= 1
+}
+
 // MARK: - 結果
 
 var passes = 0, failures = 0
@@ -267,7 +310,7 @@ func bringToFront() -> Bool {
         typing.makeFirstResponder(textView)
     }
     pause(500)
-    if !frontmostIsMe() { click(CGPoint(x: 1350, y: 800)); pause(500) }
+    if !frontmostIsMe() { click(CGPoint(x: 990, y: 800)); pause(500) }
     return frontmostIsMe()
 }
 /// 前景不是測試程式時中止，避免把事件送到使用者的 App。
@@ -299,7 +342,7 @@ func captureRegion(_ a: CGPoint, _ b: CGPoint) -> Clip? {
     drag(a, b)
     let clip = clipboard(after: count)
     _ = waitFor(1500) { dialRect != nil }
-    pause(200)
+    pause(350)
     return clip
 }
 let regionStart = CGPoint(x: 400, y: 300), regionEnd = CGPoint(x: 600, y: 420)
@@ -312,8 +355,8 @@ func testOverlay() {
     let ms = openOverlay()
     check("⌘⇧2 出現 overlay", ms != nil, "\(ms ?? -1)ms")
     guard ms != nil else { finish() }
-    let frame = windowRects(pid: snipPID, layer: 1000)[0]
-    check("overlay 覆蓋整個螢幕", frame == CGRect(origin: .zero, size: screen.frame.size), "\(frame)")
+    let frames = windowRects(pid: snipPID, layer: 1000)
+    check("每個螢幕都有 overlay 且主螢幕完整覆蓋", frames.count == NSScreen.screens.count && frames.contains(CGRect(origin: .zero, size: screen.frame.size)), "\(frames)")
     pause(300)
     check("overlay 顯示時前景 App 不變", frontmostIsMe())
     selectionKey(); pause(500)
@@ -386,6 +429,16 @@ func testFullScreenKey() {
     check("⌘⇧1 內容位置正確", matches(pixel(c.image, Int(210 * S), Int(210 * S)), red))
     let samples = [0.1, 0.5, 0.9].map { pixel(c.image, Int((old.minX + old.width * $0) * S), Int(old.midY * S)) }
     check("面板不入鏡", samples.allSatisfy { matches($0, gray) }, "\(samples)")
+
+    guard captureRegion(CGPoint(x: 950, y: 150), CGPoint(x: 1050, y: 200)) != nil, let current = dialRect else {
+        check("面板出現", false); return
+    }
+    press("關閉")
+    let next = changeCount()
+    fullScreenKey()
+    guard let d = clipboard(after: next) else { check("淡出中截圖", false); return }
+    let faded = [0.1, 0.5, 0.9].map { pixel(d.image, Int((current.minX + current.width * $0) * S), Int(current.midY * S)) }
+    check("面板淡出途中截圖不入鏡", faded.allSatisfy { matches($0, gray) }, "\(faded)")
 }
 
 // MARK: - Speed Dial
@@ -395,18 +448,27 @@ func testDialOutputs() {
     guard let base = captureRegion(regionStart, regionEnd), let rect = dialRect else {
         check("面板出現", false); return
     }
-    check("面板在可見範圍內", screen.frame.contains(rect), "\(rect)")
+    check("面板固定在右下角", isAtBottomRight(rect), "\(rect)")
     let titles = ["100%", "75%", "50%", "PNG", "JPG", "存檔", "標註", "OCR", "關閉"]
     let missing = titles.filter { button($0) == nil }
     check("面板按鈕齊全", missing.isEmpty && button("焦點測試") == nil, "缺少 \(missing)")
     check("面板顯示尺寸", hasText("已複製 400 × 240"))
-    let heights = titles.dropLast().compactMap { title -> CGFloat? in
-        guard let b = button(title), let value = attribute(b, kAXSizeAttribute) else { return nil }
-        var size = CGSize.zero
-        AXValueGetValue(value as! AXValue, .cgSize, &size)
-        return size.height
+    func heights(_ names: [String]) -> [CGFloat] {
+        names.compactMap { title in
+            guard let b = button(title), let value = attribute(b, kAXSizeAttribute) else { return nil }
+            var size = CGSize.zero
+            AXValueGetValue(value as! AXValue, .cgSize, &size)
+            return size.height
+        }
     }
-    check("按鈕文字未換行（等高）", heights.count == 8 && Set(heights).count == 1, "\(heights)")
+    let segments = heights(["100%", "75%", "50%", "PNG", "JPG"]), actions = heights(["存檔", "標註", "OCR"])
+    check("按鈕文字未換行（同組等高）", segments.count == 5 && Set(segments).count == 1 && actions.count == 3 && Set(actions).count == 1,
+          "\(segments) \(actions)")
+    if let frame = elementFrame("截圖縮圖"), rect.contains(frame), let shown = screenshot(frame, "thumbnail.png") {
+        let difference = meanDifference(shown, base.image)
+        check("縮圖顯示本次截圖", abs(frame.width - 200) <= 1 && abs(frame.height - 120) <= 1 && difference < 10,
+              "\(frame.size) 平均差異 \(String(format: "%.1f", difference))")
+    } else { check("縮圖顯示本次截圖", false, "找不到縮圖") }
 
     func apply(_ title: String, type: String, width: Int, height: Int) -> Clip? {
         let count = changeCount()
@@ -443,19 +505,11 @@ func testDialOutputs() {
     check("反覆切換後位元組相同", firstHalf != nil && firstHalf?.data == secondHalf?.data)
 
     let before = onMain { keyCount }
-    key(0); pause(200)
+    key(124); pause(200)
     check("操作面板後打字仍進原視窗", onMain { keyCount } == before + 1 && frontmostIsMe())
 
     // 視覺檢查：面板下方是測試視窗。
-    if let r = dialRect, frontmostIsMe() {
-        let shot = Process()
-        shot.executableURL = URL(filePath: "/usr/sbin/screencapture")
-        let area = r.insetBy(dx: -12, dy: -12)
-        shot.arguments = ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))",
-                          outDir.appending(path: "dial.png").path(percentEncoded: false)]
-        try? shot.run()
-        shot.waitUntilExit()
-    }
+    if let r = dialRect, frontmostIsMe() { screenshot(r.insetBy(dx: -24, dy: -24).intersection(screen.frame), "dial.png") }
 }
 
 func savedFiles() -> [String] {
@@ -508,7 +562,7 @@ func testDialLifetime() {
     check("游標停在面板上超過 6 秒不消失", dialRect != nil)
     park()
     let left = waitFor(9000) { dialRect == nil }
-    check("移開後繼續倒數並消失", left.map { $0 > 1000 && $0 < 6600 } ?? false, "\(left ?? -1)ms")
+    check("移開後繼續倒數並消失", left.map { $0 > 1000 && $0 < 6900 } ?? false, "\(left ?? -1)ms")
 
     park()
     let count = changeCount()
@@ -516,7 +570,7 @@ func testDialLifetime() {
     _ = clipboard(after: count)
     check("全螢幕截圖後出現面板", waitFor(1500) { dialRect != nil } != nil)
     let gone = waitFor(9000) { dialRect == nil }
-    check("未操作約 6 秒消失", gone.map { $0 > 5400 && $0 < 6600 } ?? false, "\(gone ?? -1)ms")
+    check("未操作約 6 秒消失", gone.map { $0 > 5400 && $0 < 6900 } ?? false, "\(gone ?? -1)ms")
 
     if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
         press("關閉")
@@ -526,10 +580,14 @@ func testDialLifetime() {
         check("開始新截圖時面板關閉", openOverlay() != nil && waitFor(500) { dialRect == nil } != nil)
         closeOverlay()
     }
-    if captureRegion(CGPoint(x: 1600, y: 1040), CGPoint(x: 1695, y: 1100)) != nil, let corner = dialRect {
-        check("螢幕角落時面板翻到可見處", screen.frame.contains(corner), "\(corner)")
-        press("關閉")
-    } else { check("螢幕角落截圖", false) }
+    for (label, from, to) in [("左上", CGPoint(x: 60, y: 80), CGPoint(x: 160, y: 140)),
+                              ("右下", CGPoint(x: W - 110, y: H - 60), CGPoint(x: W - 15, y: H - 5))] {
+        if captureRegion(from, to) != nil, let r = dialRect {
+            check("框選\(label)時面板仍在右下角", isAtBottomRight(r), "\(r)")
+            press("關閉")
+            _ = waitFor(1000) { dialRect == nil }
+        } else { check("\(label)截圖", false) }
+    }
 }
 
 // MARK: - OCR
@@ -556,7 +614,7 @@ final class TextView: NSView {
         }
     }
 }
-let textFrame = CGRect(x: 900, y: 60, width: 780, height: 560)
+let textFrame = CGRect(x: 680, y: 60, width: 780, height: 560)
 let textWindow = KeyWindow(contentRect: appKit(textFrame), styleMask: [.borderless], backing: .buffered, defer: false)
 let ocrView = TextView(frame: NSRect(origin: .zero, size: textFrame.size))
 textWindow.contentView = ocrView
@@ -594,7 +652,7 @@ func editDistance(_ a: [Character], _ b: [Character]) -> Int {
     }
     return row.last!
 }
-let textStart = CGPoint(x: 910, y: 70), textEnd = CGPoint(x: 1670, y: 340)
+let textStart = CGPoint(x: 690, y: 70), textEnd = CGPoint(x: 1450, y: 340)
 
 /// 按 OCR 並等待剪貼簿出現文字。
 func recognize() -> (text: String, ms: Int)? {
@@ -651,7 +709,7 @@ func testOCRBehaviour() {
     } else { check("空白影像", false) }
 
     let many = (1...20).map { "第 \($0) 行：螢幕截圖文字辨識壓力測試 line \($0) of twenty, SnipGo" }
-    let large = CGPoint(x: 1670, y: 610)
+    let large = CGPoint(x: 1450, y: 610)
 
     // 辨識中改按其他按鈕：舊結果丟棄。
     show(stacked(many, spacing: 26), size: 15)
@@ -694,14 +752,7 @@ func requireEditor() {
         check("標註視窗在前景", false, "中止"); finish()
     }
 }
-func canvasFrame() -> CGRect? {
-    guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == "標註畫布" }),
-          let p = attribute(e, kAXPositionAttribute), let s = attribute(e, kAXSizeAttribute) else { return nil }
-    var point = CGPoint.zero, size = CGSize.zero
-    AXValueGetValue(p as! AXValue, .cgPoint, &point)
-    AXValueGetValue(s as! AXValue, .cgSize, &size)
-    return CGRect(origin: point, size: size)
-}
+func canvasFrame() -> CGRect? { elementFrame("標註畫布") }
 func tap(_ title: String) {
     requireEditor()
     guard let rect = editorRect, let b = button(title), let p = center(b), rect.contains(p) else {
@@ -834,7 +885,7 @@ func testAnnotate() {
     check("完成後面板重新出現", waitFor(1500) { dialRect != nil } != nil && hasText("已複製 1520 × 540"))
     pause(200)
     let typedBefore = onMain { keyCount }
-    key(0); pause(200)
+    key(124); pause(200)
     check("完成後打字進原視窗", onMain { keyCount } == typedBefore + 1)
 
     var next = changeCount()
@@ -888,7 +939,8 @@ func testAnnotate() {
         let count = changeCount()
         fullScreenKey()
         check("標註中仍可截圖", clipboard(after: count) != nil && editorRect != nil)
-        pause(300)
+        pause(1000)
+        check("SnipGo 在前景時快捷鍵只觸發一次", changeCount() == count + 1, "寫入次數=\(changeCount() - count)")
         shortcut(13, .maskCommand)
         _ = waitFor(2000) { editorRect == nil }
         if dialRect != nil { press("關閉") }
@@ -999,6 +1051,58 @@ func testMenu() {
     closeOverlay()
     DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
     pause(600)
+}
+
+func testMenuBar() {
+    requireFront()
+    let app = AXUIElementCreateApplication(snipPID)
+    AXUIElementSetMessagingTimeout(app, 1)
+    guard let item = find(app, {
+        attribute($0, kAXRoleAttribute) as? String == kAXMenuBarItemRole && attribute($0, kAXTitleAttribute) as? String == "SnipGo"
+    }) else {
+        check("找到選單列圖示", false); return
+    }
+    AXUIElementPerformAction(item, kAXPressAction as CFString)
+    guard waitFor(2000, { !windowRects(pid: snipPID, layer: 101).isEmpty }) != nil else { check("開啟 SnipGo 選單", false); return }
+    pause(500)
+    func menuItem(_ title: String) -> AXUIElement? {
+        find(app) { attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole && attribute($0, kAXTitleAttribute) as? String == title }
+    }
+    let titles = ["框選／視窗截圖", "全螢幕截圖", "存檔資料夾…", "螢幕錄製權限…", "結束 SnipGo"]
+    let missing = titles.filter { menuItem($0) == nil }
+    check("選單項目齊全", missing.isEmpty, "缺少 \(missing)")
+    let shortcuts = titles.prefix(2).map { menuItem($0).flatMap { attribute($0, kAXMenuItemCmdCharAttribute) as? String } ?? "-" }
+    check("選單顯示快捷鍵", shortcuts == ["2", "1"], "\(shortcuts)")
+    if let r = windowRects(pid: snipPID, layer: 101).first { screenshot(r, "menubar.png") }
+    escape()
+    check("選單關閉", waitFor(2000) { windowRects(pid: snipPID, layer: 101).isEmpty } != nil)
+    pause(300)
+}
+
+/// 在深淺交錯的測試背景上擷取各畫面，供目視檢查（需指定名稱才執行）。
+func testGallery() {
+    requireFront()
+    show([("版本 0.1.0 發佈說明", CGPoint(x: 30, y: 30)), ("螢幕截圖、標註與文字辨識", CGPoint(x: 30, y: 80))], size: 22)
+    let scene = onMain { () -> NSWindow in
+        let w = window(CGRect(x: W - 460, y: H - 400, width: 460, height: 400), style: [.borderless], blocks: [
+            (CGRect(x: 0, y: 0, width: 230, height: 400), white), (CGRect(x: 230, y: 0, width: 230, height: 400), color(0.1, 0.12, 0.2)),
+            (CGRect(x: 0, y: 250, width: 460, height: 50), yellow),
+        ])
+        w.orderFrontRegardless()
+        return w
+    }
+    pause(400)
+    if captureRegion(textStart, textEnd) != nil, let r = dialRect {
+        let area = r.insetBy(dx: -24, dy: -24).intersection(screen.frame)
+        park(); pause(200)
+        screenshot(area, "gallery-panel.png")
+        if let b = button("標註"), let p = center(b) { mouse(.mouseMoved, p); pause(500); screenshot(area, "gallery-hover.png") }
+        let count = changeCount()
+        press("OCR"); _ = waitFor(10000) { changeCount() != count }; pause(300)
+        screenshot(area, "gallery-ocr.png")
+        press("關閉")
+    } else { check("展示：面板", false) }
+    onMain { scene.orderOut(nil); textWindow.orderOut(nil) }
 }
 
 func testFullScreenSpace() {
@@ -1220,10 +1324,10 @@ func run() {
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour),
         ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
-        ("corners", testRoundedCorners), ("menu", testMenu), ("space", testFullScreenSpace),
+        ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),
     ]
-    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap)]
+    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery)]
     // 第二個之後的參數指定只跑哪些項目；未指定則執行 tests 全部。
     let only = Set(CommandLine.arguments.dropFirst(2))
     let selected = only.isEmpty ? tests : (tests + optional).filter { only.contains($0.0) }

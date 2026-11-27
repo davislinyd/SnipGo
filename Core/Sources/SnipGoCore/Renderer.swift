@@ -17,8 +17,19 @@ public enum Renderer {
         // JPEG 沒有透明度，先鋪白底（否則視窗圓角會變黑）。
         let isOpaque = recipe.format == .jpeg
         if recipe.scale == .full, !isOpaque { return source }
+        return resized(source, by: CGFloat(recipe.scale.rawValue) / 100, isOpaque: isOpaque)
+    }
 
-        let factor = CGFloat(recipe.scale.rawValue) / 100
+    /// 顯示用縮圖，含標註；不放大。
+    public static func thumbnail(
+        _ image: CGImage, _ annotations: [Annotation], unit: CGFloat, fitting limit: CGSize
+    ) -> CGImage? {
+        guard let source = annotations.isEmpty ? image : annotated(image, annotations, unit: unit) else { return nil }
+        let factor = min(1, limit.width / CGFloat(source.width), limit.height / CGFloat(source.height))
+        return factor == 1 ? source : resized(source, by: factor, isOpaque: false)
+    }
+
+    private static func resized(_ source: CGImage, by factor: CGFloat, isOpaque: Bool) -> CGImage? {
         let width = max(1, Int((CGFloat(source.width) * factor).rounded()))
         let height = max(1, Int((CGFloat(source.height) * factor).rounded()))
         guard let context = bitmap(

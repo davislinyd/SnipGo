@@ -159,3 +159,38 @@ struct AnnotationRenderingTests {
         #expect(preview.dataProvider?.data as Data? == export.dataProvider?.data as Data?)
     }
 }
+
+struct ThumbnailTests {
+    /// 週期 8px 的黑白直條紋。
+    let stripes = makeCanvas(width: 800, height: 400) { .init(gray: (Int($0.x) / 4) % 2 == 0 ? 0 : 1, alpha: 1) }
+
+    func thumbnail(_ annotations: [Annotation], fitting limit: CGSize) throws -> CGImage {
+        try #require(Renderer.thumbnail(stripes, annotations, unit: 1, fitting: limit))
+    }
+
+    @Test func shrinksToFitKeepingAspectRatio() throws {
+        let wide = try thumbnail([], fitting: CGSize(width: 200, height: 150))
+        #expect(wide.width == 200 && wide.height == 100)
+        let tall = try thumbnail([], fitting: CGSize(width: 400, height: 50))
+        #expect(tall.width == 100 && tall.height == 50)
+    }
+
+    @Test func neverUpscales() throws {
+        let image = try thumbnail([], fitting: CGSize(width: 2000, height: 2000))
+        #expect(image.width == 800 && image.height == 400)
+    }
+
+    /// 縮圖會顯示在畫面上，馬賽克必須先套用。
+    @Test func includesMosaic() throws {
+        let image = try thumbnail(
+            [.mosaic(CGRect(x: 0, y: 0, width: 400, height: 400))], fitting: CGSize(width: 400, height: 200))
+        func contrast(from x: Int) -> Int {
+            let row = (x..<(x + 12)).map { Int(pixel(image, x: $0, y: 100)[0]) }
+            return row.max()! - row.min()!
+        }
+        // 遮蔽的左半只剩平均色的起伏；右半的條紋仍清楚。
+        #expect((60...200).contains(pixel(image, x: 40, y: 100)[0]))
+        #expect(contrast(from: 40) < 110)
+        #expect(contrast(from: 300) > 180)
+    }
+}
