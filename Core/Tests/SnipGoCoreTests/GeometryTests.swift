@@ -74,6 +74,21 @@ struct GeometryTests {
         #expect(Geometry.imagePoint(CGPoint(x: 150, y: 75), in: displayed, imageSize: size) == CGPoint(x: 200, y: 100))
         #expect(Geometry.imagePoint(CGPoint(x: 0, y: 500), in: displayed, imageSize: size) == CGPoint(x: 0, y: 400))
     }
+
+    @Test func zoomKeepsAnchorOverSameImagePoint() {
+        let frame = CGRect(x: 100, y: 50, width: 200, height: 100)
+        let zoomed = Geometry.zoomed(frame, to: CGSize(width: 400, height: 200), around: CGPoint(x: 150, y: 75))
+        #expect(zoomed == CGRect(x: 50, y: 25, width: 400, height: 200))
+    }
+
+    @Test func clampFillsAreaWhenLargerAndStaysInsideWhenSmaller() {
+        let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        // 寬比區域大：右緣不可露白；高比區域小：不可超出上緣。
+        #expect(Geometry.clamped(CGRect(x: -900, y: -50, width: 1500, height: 300), in: area)
+            == CGRect(x: -500, y: 0, width: 1500, height: 300))
+        #expect(Geometry.clamped(CGRect(x: 100, y: 700, width: 1500, height: 300), in: area)
+            == CGRect(x: 0, y: 500, width: 1500, height: 300))
+    }
 }
 
 struct StageLayoutTests {

@@ -1539,6 +1539,88 @@ func testAnnotateFullScreen() {
     press("關閉")
 }
 
+func scroll(_ dx: Int32, _ dy: Int32, flags: CGEventFlags = []) {
+    let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
+    e.flags = flags
+    e.post(tap: .cghidEventTap)
+    pause(200)
+}
+
+/// 縮放、平移後畫的標註仍落在原圖正確位置；⌘0 回到預設版面。捏合手勢無法合成，未測。
+func testZoom() {
+    requireFront()
+    park()
+    var count = changeCount()
+    fullScreenKey()
+    guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { check("縮放：全螢幕截圖", false); return }
+    pause(200)
+    let size = CGSize(width: screen.frame.width * S, height: H * S)
+    guard let fit = openEditor(size) else { check("縮放：開啟標註", false); return }
+    mouse(.mouseMoved, CGPoint(x: fit.frame.midX, y: fit.frame.midY)); pause(80)
+    shortcut(27, .maskCommand)
+    check("縮小不低於預設版面", canvasFrame() == fit.frame, "\(canvasFrame() ?? .zero)")
+    shortcut(24, .maskCommand)
+    let zoomed = canvasFrame() ?? .zero
+    check("⌘= 放大 1.25 倍並顯示比例", abs(zoomed.width / fit.frame.width - 1.25) < 0.01 && hasText("縮放 "),
+          "\(fit.frame) → \(zoomed)")
+    // 再放大到超出螢幕才能平移。
+    shortcut(24, .maskCommand); shortcut(24, .maskCommand)
+    let large = canvasFrame() ?? .zero
+    scroll(0, -30)
+    let scrolled = canvasFrame() ?? .zero
+    check("放大後捲動平移", scrolled.size == large.size && scrolled.minY < large.minY && scrolled.maxY >= H - 0.5,
+          "\(large) → \(scrolled)")
+    // 空白鍵＋左鍵拖曳：影像跟著游標，不畫出標註（之後的畫框檢查也會確認）。
+    let from = CGPoint(x: W * 0.5, y: H * 0.4)
+    func spaceKey(_ down: Bool) {
+        let e = CGEvent(keyboardEventSource: source, virtualKey: 49, keyDown: down)!
+        e.post(tap: .cghidEventTap)
+        pause(60)
+    }
+    spaceKey(true)
+    dragPointer(from, CGPoint(x: from.x + 40, y: from.y + 60))
+    spaceKey(false)
+    pause(150)
+    let spaced = canvasFrame() ?? .zero
+    check("空白鍵＋拖曳平移", abs(spaced.minX - scrolled.minX - 40) <= 1 && abs(spaced.minY - scrolled.minY - 60) <= 1,
+          "\(scrolled) → \(spaced)")
+    // 中鍵拖曳。
+    mouse(.mouseMoved, from); pause(60)
+    mouse(.otherMouseDown, from, .center); pause(60)
+    for i in 1...8 {
+        mouse(.otherMouseDragged, CGPoint(x: from.x - CGFloat(i) * 5, y: from.y - CGFloat(i) * 5), .center); pause(16)
+    }
+    mouse(.otherMouseUp, CGPoint(x: from.x - 40, y: from.y - 40), .center); pause(150)
+    let panned = canvasFrame() ?? .zero
+    check("中鍵拖曳平移", abs(panned.minX - spaced.minX + 40) <= 1 && abs(panned.minY - spaced.minY + 40) <= 1,
+          "\(spaced) → \(panned)")
+    pause(1300)
+    check("比例提示短暫顯示後消失", !hasText("縮放 "))
+    tap("框線"); tap("紅色")
+    // 在螢幕中央一帶畫框，換算成原圖像素供輸出比對。
+    func pixelAt(_ x: CGFloat, _ y: CGFloat) -> (CGFloat, CGFloat) {
+        ((x - panned.minX) / panned.width * size.width, (y - panned.minY) / panned.height * size.height)
+    }
+    let a = pixelAt(W * 0.3, H * 0.3), b = pixelAt(W * 0.5, H * 0.5)
+    Canvas(frame: panned, pixels: size).stroke(a, b)
+    requireEditor()
+    scroll(0, 5, flags: .maskCommand)
+    let bigger = canvasFrame() ?? .zero
+    check("⌘＋捲動放大", bigger.width > panned.width * 1.01, "\(panned) → \(bigger)")
+    shortcut(29, .maskCommand)
+    check("⌘0 回到預設版面", canvasFrame() == fit.frame, "\(canvasFrame() ?? .zero)")
+    count = changeCount()
+    key(36)
+    if let c = clipboard(after: count) {
+        let midX = Int((a.0 + b.0) / 2), midY = Int((a.1 + b.1) / 2)
+        check("放大平移後畫的框落在原圖位置", c.image.width == Int(size.width)
+              && isRedInk(pixel(c.image, Int(a.0), midY)) && isRedInk(pixel(c.image, midX, Int(a.1))),
+              "框 \(a) – \(b)")
+    } else { check("縮放後輸出", false) }
+    _ = waitFor(2000) { editorRect == nil && dialRect != nil }
+    press("關閉")
+}
+
 func testRoundedCorners() {
     requireFront()
     let count = changeCount()
@@ -1899,7 +1981,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("layers", testLayers),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("layers", testLayers),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),

@@ -16,6 +16,13 @@ final class EditorController {
     private var isCommitting = false
     /// 按過一次 Esc 時的標註內容；內容沒變再按一次才放棄。
     private var escapeArmed: [AnnotationLayer]?
+    /// 截圖在螢幕上的原尺寸（point），縮放 100% 的基準。
+    private var naturalSize = CGSize.zero
+    /// 預設版面的畫布位置，也是縮放下限。
+    private var fitFrame = CGRect.zero
+    private static let maxZoom: CGFloat = 8
+    /// 空白鍵＋拖曳或中鍵拖曳中，上一個舞台座標。
+    private var panStart: CGPoint?
 
     var isActive: Bool { panel != nil }
 
@@ -45,6 +52,11 @@ final class EditorController {
 
         let stage = StageView(frame: CGRect(origin: .zero, size: screen.frame.size))
         stage.onBackgroundClick = { [weak canvas] in canvas?.finishTextEditing() }
+        stage.onMagnify = { [weak self, weak stage] event in
+            guard let self, let stage else { return }
+            zoom(to: zoomScale * (1 + event.magnification), around: stage.convert(event.locationInWindow, from: nil))
+        }
+        stage.onScroll = { [weak self] in self?.scroll($0) }
         canvas.frame = layout.image
         // 像素畫需落在整數座標上才不會糊。
         dock.frame = CGRect(
@@ -66,6 +78,7 @@ final class EditorController {
         panel.contentView = stage
         panel.onShortcut = { [weak self] in self?.handleShortcut($0) ?? false }
         panel.onKey = { [weak self] in self?.handleKey($0) ?? false }
+        panel.onPointer = { [weak self] in self?.handlePointer($0) ?? false }
 
         self.panel = panel
         self.canvas = canvas
@@ -73,6 +86,8 @@ final class EditorController {
         self.model = model
         self.session = session
         self.onCommit = onCommit
+        naturalSize = natural
+        fitFrame = layout.image
 
         AppFocus.take()
         panel.makeKeyAndOrderFront(nil)
@@ -126,6 +141,80 @@ final class EditorController {
         } completionHandler: {
             MainActor.assumeIsolated { canvas.needsDisplay = true }
         }
+    }
+
+    private var zoomScale: CGFloat { (canvas?.frame.width ?? 0) / naturalSize.width }
+
+    /// `scale` 以螢幕上的原尺寸為 1；`anchor` 預設為畫布可見部分的中心。
+    private func zoom(to scale: CGFloat, around anchor: CGPoint? = nil) {
+        guard let canvas, let stage = canvas.superview else { return }
+        let fit = fitFrame.width / naturalSize.width
+        let scale = min(max(scale, fit), max(Self.maxZoom, fit))
+        let visible = canvas.frame.intersection(stage.bounds)
+        let size = CGSize(width: naturalSize.width * scale, height: naturalSize.height * scale)
+        // 回到下限時直接用預設版面，不留在縮放途中的位置。
+        canvas.frame = scale == fit ? fitFrame : Geometry.clamped(
+            Geometry.zoomed(canvas.frame, to: size, around: anchor ?? CGPoint(x: visible.midX, y: visible.midY)),
+            in: stage.bounds)
+        canvas.needsDisplay = true
+        // 狀態會蓋住選項列，只短暫顯示。
+        let text = "縮放 \(Int((scale * 100).rounded()))%"
+        model?.status = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak model] in
+            if model?.status == text { model?.status = "" }
+        }
+    }
+
+    /// ⌘＋捲動縮放；放大後捲動平移。
+    private func scroll(_ event: NSEvent) {
+        guard let canvas, let stage = canvas.superview else { return }
+        // 滑鼠滾輪的單位是行，觸控板是 point。
+        let isPrecise = event.hasPreciseScrollingDeltas
+        if event.modifierFlags.contains(.command) {
+            zoom(
+                to: zoomScale * exp(event.scrollingDeltaY * (isPrecise ? 0.01 : 0.1)),
+                around: stage.convert(event.locationInWindow, from: nil))
+        } else {
+            let step: CGFloat = isPrecise ? 1 : 40
+            pan(dx: event.scrollingDeltaX * step, dy: event.scrollingDeltaY * step)
+        }
+    }
+
+    /// 只在放大後移動，不露出多餘空白。
+    private func pan(dx: CGFloat, dy: CGFloat) {
+        guard let canvas, let stage = canvas.superview, canvas.frame.size != fitFrame.size else { return }
+        canvas.frame = Geometry.clamped(canvas.frame.offsetBy(dx: dx, dy: dy), in: stage.bounds)
+    }
+
+    /// 空白鍵＋拖曳、中鍵拖曳移動影像。回傳 true 表示事件已處理。
+    private func handlePointer(_ event: NSEvent) -> Bool {
+        guard let stage = canvas?.superview else { return false }
+        let point = stage.convert(event.locationInWindow, from: nil)
+        switch event.type {
+        case .keyDown:
+            if !event.isARepeat, panStart == nil { NSCursor.openHand.set() }
+        case .keyUp:
+            if panStart == nil { NSCursor.arrow.set() }
+        case .leftMouseDown, .otherMouseDown:
+            // 以實際按鍵狀態判斷，漏收 keyUp 也不會卡在平移。
+            let isSpaceDown = CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Space))
+            guard event.type == .otherMouseDown ? event.buttonNumber == 2 : isSpaceDown else { return false }
+            canvas?.finishTextEditing()
+            panStart = point
+            NSCursor.closedHand.set()
+        case .leftMouseDragged, .otherMouseDragged:
+            guard let start = panStart else { return false }
+            pan(dx: point.x - start.x, dy: point.y - start.y)
+            panStart = point
+        case .leftMouseUp, .otherMouseUp:
+            guard panStart != nil else { return false }
+            panStart = nil
+            let isSpaceDown = CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Space))
+            (isSpaceDown ? NSCursor.openHand : NSCursor.arrow).set()
+        default:
+            return false
+        }
+        return true
     }
 
     private func edit(_ change: (EditorModel) -> Void) {
@@ -191,6 +280,8 @@ final class EditorController {
         session = nil
         onCommit = {}
         escapeArmed = nil
+        if panStart != nil { NSCursor.arrow.set() }
+        panStart = nil
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -221,6 +312,9 @@ final class EditorController {
         case ("z", false): edit { $0.undo() }
         case ("z", true): edit { $0.redo() }
         case ("w", false): discard()
+        case ("=", _), ("+", _): zoom(to: zoomScale * 1.25)
+        case ("-", false): zoom(to: zoomScale / 1.25)
+        case ("0", false): zoom(to: 0)
         default: return false
         }
         return true
@@ -231,6 +325,7 @@ final class EditorController {
 private final class StagePanel: NSPanel {
     var onShortcut: (NSEvent) -> Bool = { _ in false }
     var onKey: (NSEvent) -> Bool = { _ in false }
+    var onPointer: (NSEvent) -> Bool = { _ in false }
 
     convenience init(screen: NSScreen) {
         self.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -255,6 +350,12 @@ private final class StagePanel: NSPanel {
 
     /// Return 與 Esc 不論焦點在畫布或筆盒都有效；文字輸入中交給輸入欄位。
     override func sendEvent(_ event: NSEvent) {
+        // 空白鍵與拖曳平移；文字輸入中空白鍵照常打字。
+        let isSpace = [.keyDown, .keyUp].contains(event.type) && Int(event.keyCode) == kVK_Space
+            && event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        let isPointer = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseDragged,
+                         .otherMouseUp].contains(event.type)
+        if (isPointer || isSpace && !(firstResponder is NSTextView)), onPointer(event) { return }
         if event.type == .keyDown, !(firstResponder is NSTextView),
            event.modifierFlags.intersection([.command, .option, .control]).isEmpty, onKey(event) {
             return

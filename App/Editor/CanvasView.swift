@@ -59,9 +59,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// 縮放時輸入中的文字跟著改大小。
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        styleTextField()
+    }
+
     private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
-    /// 最大顯示成螢幕上的原尺寸，放不下才縮小。
-    private var imageRect: CGRect { Geometry.fitRect(imageSize, in: bounds, maxScale: 1 / unit) }
+    /// 顯示大小由舞台決定（含縮放），這裡只維持比例。
+    private var imageRect: CGRect { Geometry.fitRect(imageSize, in: bounds, maxScale: .infinity) }
     /// 每個 view point 等於幾個影像像素。
     private var pixelsPerPoint: CGFloat { imageSize.width / imageRect.width }
 

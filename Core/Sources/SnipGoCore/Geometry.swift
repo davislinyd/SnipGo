@@ -40,6 +40,22 @@ public enum Geometry {
         return CGRect(origin: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), size: size)
     }
 
+    /// 以 `anchor` 為中心改成 `size`：錨點下的影像位置不動。
+    public static func zoomed(_ frame: CGRect, to size: CGSize, around anchor: CGPoint) -> CGRect {
+        let fx = (anchor.x - frame.minX) / frame.width, fy = (anchor.y - frame.minY) / frame.height
+        return CGRect(origin: CGPoint(x: anchor.x - fx * size.width, y: anchor.y - fy * size.height), size: size)
+    }
+
+    /// 每一軸：比 `area` 大時不露出空白，比 `area` 小時整段留在裡面。
+    public static func clamped(_ frame: CGRect, in area: CGRect) -> CGRect {
+        func axis(_ origin: CGFloat, _ length: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            length <= high - low ? min(max(origin, low), high - length) : min(max(origin, high - length), low)
+        }
+        return CGRect(
+            x: axis(frame.minX, frame.width, area.minX, area.maxX),
+            y: axis(frame.minY, frame.height, area.minY, area.maxY), width: frame.width, height: frame.height)
+    }
+
     /// 顯示範圍內的點（原點左上）轉為影像像素座標，超出時夾在邊緣。
     public static func imagePoint(_ point: CGPoint, in displayed: CGRect, imageSize: CGSize) -> CGPoint {
         CGPoint(
