@@ -32,3 +32,16 @@ targets:
           # 避免其他程序附加到持有螢幕錄製權限的 App。
           ENABLE_HARDENED_RUNTIME: YES
           CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+    # 建置號與 commit 由 git 決定，不必手動維護；版本號改 MARKETING_VERSION。
+    # 在簽章前寫入，簽章涵蓋修改後的 Info.plist。
+    postBuildScripts:
+      - name: Stamp Version
+        basedOnDependencyAnalysis: false
+        script: |
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          count=$(git -C "$SRCROOT" rev-list --count HEAD 2>/dev/null || echo 0)
+          commit=$(git -C "$SRCROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
+          [ -n "$(git -C "$SRCROOT" status --porcelain 2>/dev/null)" ] && commit="$commit-dirty"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $count" "$plist"
+          /usr/libexec/PlistBuddy -c "Add :SnipGoCommit string $commit" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :SnipGoCommit $commit" "$plist"

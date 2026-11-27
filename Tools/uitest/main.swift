@@ -1618,6 +1618,10 @@ func testMenuBar() {
     check("選單項目齊全", missing.isEmpty, "缺少 \(missing)")
     let shortcuts = titles.prefix(2).map { menuItem($0).flatMap { attribute($0, kAXMenuItemCmdCharAttribute) as? String } ?? "-" }
     check("選單顯示快捷鍵", shortcuts == ["2", "1"], "\(shortcuts)")
+    let version = find(app) {
+        (attribute($0, kAXTitleAttribute) as? String)?.wholeMatch(of: #/SnipGo \d+\.\d+\.\d+ \(\d+ · [0-9a-f]+(-dirty)?\)/#) != nil
+    }.flatMap { attribute($0, kAXTitleAttribute) as? String }
+    check("選單顯示版本", version != nil, version ?? "找不到版本項目")
     if let r = windowRects(pid: snipPID, layer: 101).first { screenshot(r, "menubar.png") }
     escape()
     check("選單關閉", waitFor(2000) { windowRects(pid: snipPID, layer: 101).isEmpty } != nil)

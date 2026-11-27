@@ -30,6 +30,8 @@ ditto build/Build/Products/Release/SnipGo.app /Applications/SnipGo.app
 open /Applications/SnipGo.app
 ```
 
+版本號在 `project.yml` 的 `MARKETING_VERSION` 手動調整；建置號（commit 數）與 commit 雜湊在建置時由 git 自動寫入，有未提交的修改時加上 `-dirty`。選單列選單底部顯示例如 `SnipGo 0.1.0 (5 · d035848)`。
+
 首次啟動依提示到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 SnipGo，然後重新啟動它。
 
 SnipGo 只出現在選單列，不會自動開機啟動；需要的話在「系統設定 → 一般 → 登入項目」加入。

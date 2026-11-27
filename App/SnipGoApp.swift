@@ -36,7 +36,17 @@ struct MenuContent: View {
             Button("螢幕錄製權限…", systemImage: "lock.shield") { PermissionGate.showGuide() }
         }
         Section {
+            Text(Self.version)
             Button("結束 SnipGo", systemImage: "power") { NSApp.terminate(nil) }
         }
     }
+
+    // 例如「SnipGo 0.1.0 (6 · d035848)」；建置號與 commit 由 project.yml 的 Stamp Version 寫入。
+    private static let version: String = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        let commit = info["SnipGoCommit"] as? String ?? "?"
+        return "SnipGo \(short) (\(build) · \(commit))"
+    }()
 }
