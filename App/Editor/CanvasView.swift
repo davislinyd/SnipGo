@@ -168,6 +168,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         drag = .none
 
         if event.clickCount == 2, handleDoubleClick(at: point) { return }
+        if event.modifierFlags.contains(.command), beginMove(at: point) { return }
         // 移動握把可能落在影像外緣。
         if let index = model.selection, let selected = model.selected {
             if let grip = grip(of: selected), near(point, grip, Self.reach + 3) {
@@ -248,6 +249,35 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         } else if case .create(let hit) = drag {
             click(at: imagePoint(point), hit: hit)
         }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        finishTextEditing()
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        dragStart = point
+        isDragging = false
+        drag = .none
+        _ = beginMove(at: point)
+    }
+
+    override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+
+    /// 右鍵或 ⌘＋左鍵按住任何標註直接移動：線身左鍵拖是掰彎，觸控板則不好按右鍵拖。
+    private func beginMove(at point: CGPoint) -> Bool {
+        guard imageRect.contains(point) else { return false }
+        let target = imagePoint(point)
+        // 不會畫新標註，框內也算命中；重疊時以已選取的為準。
+        let selectedHit = model.selection.flatMap { index in
+            model.selected?.hits(target, tolerance: tolerance, unit: unit, includingInterior: true) == true ? index : nil
+        }
+        guard let index = selectedHit
+            ?? model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: true)
+        else { return false }
+        model.selection = index
+        drag = .move(model.items[index].annotation, index: index)
+        return true
     }
 
     private func update(to point: CGPoint, constrained: Bool) {

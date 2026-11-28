@@ -120,14 +120,16 @@ func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left, f
     e.flags = flags
     e.post(tap: .cghidEventTap)
 }
-func dragPointer(_ from: CGPoint, _ to: CGPoint, flags: CGEventFlags = []) {
-    mouse(.mouseMoved, from); pause(60); mouse(.leftMouseDown, from, flags: flags); pause(60)
+func dragPointer(_ from: CGPoint, _ to: CGPoint, flags: CGEventFlags = [], button: CGMouseButton = .left) {
+    let right = button == .right
+    mouse(.mouseMoved, from); pause(60); mouse(right ? .rightMouseDown : .leftMouseDown, from, button, flags: flags); pause(60)
     for i in 1...8 {
         let t = CGFloat(i) / 8
-        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), flags: flags)
+        mouse(right ? .rightMouseDragged : .leftMouseDragged,
+              CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), button, flags: flags)
         pause(16)
     }
-    mouse(.leftMouseUp, to, flags: flags); pause(150)
+    mouse(right ? .rightMouseUp : .leftMouseUp, to, button, flags: flags); pause(150)
 }
 let parking = CGPoint(x: 80, y: H - 80)
 func park() { mouse(.mouseMoved, parking); pause(80) }
@@ -1043,10 +1045,10 @@ struct Canvas {
     func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
         CGPoint(x: frame.minX + x / pixels.width * frame.width, y: frame.minY + y / pixels.height * frame.height)
     }
-    func stroke(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), flags: CGEventFlags = []) {
+    func stroke(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), flags: CGEventFlags = [], button: CGMouseButton = .left) {
         requireEditor()
         let from = point(a.0, a.1), to = point(b.0, b.1)
-        dragPointer(from, to, flags: flags)
+        dragPointer(from, to, flags: flags, button: button)
     }
     func tapPixel(_ x: CGFloat, _ y: CGFloat) { requireEditor(); click(point(x, y)); pause(200) }
 }
@@ -1396,6 +1398,33 @@ func testEditing() {
     check("選取工具移動編號章", isRedInk(pixel(out.image, 1430, 500)) && isPaper(pixel(out.image, 1230, 440)))
     let wide = redInk(out.image, CGRect(x: 1270, y: 200, width: 70, height: 36))
     check("雙擊修改文字內容", wide > 20, "ink=\(wide)")
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 右鍵拖曳、⌘＋左鍵拖曳直接移動標註，線身不掰彎、不畫新線。
+func testDragMove() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("拖曳移動：開啟標註", false); return }
+    tap("直線"); tap("紅色"); slide("粗細", 0.1); tap("實線")
+    canvas.stroke((700, 100), (1300, 100))
+    canvas.stroke((1000, 100), (1000, 300), button: .right)
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 350), (400, 450))
+    // 換成直線工具，⌘ 拖框內仍是移動而非畫線。
+    tap("直線")
+    canvas.stroke((300, 400), (500, 400), flags: .maskCommand)
+    if frontmostIsSnip() { screenshot(stageArea(canvas.frame), "drag-move.png") }
+    guard let out = commitEditor() else { check("拖曳移動：輸出", false); return }
+    save(out.image, "drag-move.png")
+    check("右鍵拖線身整條移動、不掰彎",
+          isRedInk(pixel(out.image, 700, 300)) && isRedInk(pixel(out.image, 1300, 300))
+          && isPaper(pixel(out.image, 1000, 100)) && isPaper(pixel(out.image, 700, 100)) && isPaper(pixel(out.image, 1000, 200)),
+          "\(pixel(out.image, 1000, 100)) \(pixel(out.image, 1000, 200))")
+    check("⌘ 拖框內移動框線、不畫新線",
+          isRedInk(pixel(out.image, 400, 400)) && isRedInk(pixel(out.image, 600, 400))
+          && isPaper(pixel(out.image, 200, 400)) && isPaper(pixel(out.image, 450, 400)),
+          "\(pixel(out.image, 200, 400)) \(pixel(out.image, 450, 400))")
     closeDial()
     onMain { textWindow.orderOut(nil) }
 }
@@ -2132,7 +2161,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),
