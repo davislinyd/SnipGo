@@ -1560,12 +1560,19 @@ func clickElement(_ description: String) {
     guard let r = elementFrame(description) else { check("找到 \(description)", false); return }
     click(CGPoint(x: r.midX, y: r.midY)); pause(250)
 }
-func dragRow(_ from: Int, to: Int) {
+/// 放在列的上緣、下緣是改順序；列中央是疊上去組成群組。
+enum RowSpot { case above, onto, below }
+func dragRow(_ from: Int, to: Int, _ spot: RowSpot) {
     requireEditor()
     guard let a = elementFrame("圖層 \(from)"), let b = elementFrame("圖層 \(to)") else {
         check("找到圖層列 \(from)→\(to)", false); return
     }
-    dragPointer(CGPoint(x: a.midX, y: a.midY), CGPoint(x: a.midX, y: b.midY)); pause(250)
+    let y = switch spot {
+    case .above: b.minY + 3
+    case .onto: b.midY
+    case .below: b.maxY - 3
+    }
+    dragPointer(CGPoint(x: a.midX, y: a.midY), CGPoint(x: a.midX, y: y)); pause(250)
 }
 
 /// 圖層清單：排序、顯示、點選、刪除、收合。
@@ -1582,12 +1589,12 @@ func testLayers() {
     tap("框線"); canvas.stroke((1000, 380), (1100, 440))
     check("同類圖層依建立順序編號", rowValue(1) == "框線 2" && rowValue(4) == "框線 1", "\(rows(6))")
     shortcut(6, .maskCommand)
-    dragRow(5, to: 1)
+    dragRow(5, to: 1, .above)
     check("拖曳列到最上層", rows(5) == ["馬賽克 1", "編號章 2", "編號章 1", "框線 1", "直線 1"], "\(rows(5))")
     shortcut(6, .maskCommand)
     check("排序可復原", rows(5) == initial, "\(rows(5))")
     shortcut(6, [.maskCommand, .maskShift])
-    dragRow(2, to: 3)
+    dragRow(2, to: 3, .below)
     check("改順序不改編號", rows(3) == ["馬賽克 1", "編號章 1", "編號章 2"], "\(rows(3))")
     clickElement("圖層 4 顯示切換")
     check("隱藏圖層", rowValue(4) == "框線 1（隱藏）", rowValue(4))
@@ -1612,6 +1619,140 @@ func testLayers() {
     check("再次開啟保留順序與隱藏", rows(4) == ["馬賽克 1", "編號章 1", "框線 1（隱藏）", "直線 1"], "\(rows(4))")
     shortcut(13, .maskCommand)
     _ = waitFor(2000) { editorRect == nil }
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 群組：清單拖放組成、加入、移出；畫布上整組移動；子物件可單獨改；刪子物件或整組。
+func testGroups() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("群組：開啟標註", false); return }
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 100), (400, 200))
+    canvas.stroke((600, 100), (800, 200))
+    tap("直線"); tap("藍色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 300), (800, 300))
+    check("群組：初始清單", rows(3) == ["直線 1", "框線 2", "框線 1"], "\(rows(3))")
+    dragRow(1, to: 2, .onto)
+    check("疊到另一列組成群組", rows(4) == ["群組 1", "直線 1（群組 1）", "框線 2（群組 1）", "框線 1"], "\(rows(4))")
+    dragRow(4, to: 1, .onto)
+    let grouped = ["群組 1", "框線 1（群組 1）", "直線 1（群組 1）", "框線 2（群組 1）"]
+    check("疊到群組列加入群組", rows(4) == grouped, "\(rows(4))")
+    tap("選取")
+    canvas.stroke((200, 150), (200, 250))
+    if frontmostIsSnip() { screenshot(canvas.frame, "groups-canvas.png") }
+    clickElement("圖層 2"); tap("綠色")
+    clickElement("圖層 1 顯示切換")
+    check("隱藏整組", rows(4) == ["群組 1（隱藏）", "框線 1（群組 1）（隱藏）", "直線 1（群組 1）（隱藏）", "框線 2（群組 1）（隱藏）"],
+          "\(rows(4))")
+    clickElement("圖層 1 顯示切換")
+    if let r = elementFrame("圖層 1"), let last = elementFrame("圖層 4"), frontmostIsSnip() {
+        let area = CGRect(x: r.minX - 40, y: r.minY - 50, width: r.width + 80, height: last.maxY - r.minY + 70)
+        screenshot(area.intersection(CGRect(x: 0, y: 0, width: W, height: H)), "groups-panel.png")
+    }
+    guard let out = commitEditor() else { check("群組：輸出", false); return }
+    save(out.image, "groups.png")
+    check("拖一個成員整組移動",
+          isRedInk(pixel(out.image, 600, 250)) && isBlueInk(pixel(out.image, 500, 400))
+          && isPaper(pixel(out.image, 600, 150)) && isPaper(pixel(out.image, 500, 300)),
+          "\(pixel(out.image, 600, 250)) \(pixel(out.image, 500, 400)) \(pixel(out.image, 600, 150))")
+    check("清單點子物件只改那一個", isGreenInk(pixel(out.image, 200, 250)) && isRedInk(pixel(out.image, 800, 250)),
+          "\(pixel(out.image, 200, 250)) \(pixel(out.image, 800, 250))")
+    guard openEditor(canvas.pixels) != nil else { check("群組：再次開啟", false); return }
+    check("再次開啟保留群組", rows(4) == grouped, "\(rows(4))")
+    dragRow(4, to: 4, .below)
+    check("拖到群組外移出", rows(4) == ["群組 1", "框線 1（群組 1）", "直線 1（群組 1）", "框線 2"], "\(rows(4))")
+    clickElement("圖層 2 刪除")
+    check("刪子物件、剩一個時解散", rows(2) == ["直線 1", "框線 1"], "\(rows(2))")
+    shortcut(6, .maskCommand)
+    check("復原還原群組", rows(4) == ["群組 1", "框線 1（群組 1）", "直線 1（群組 1）", "框線 2"], "\(rows(4))")
+    clickElement("圖層 1 刪除")
+    check("刪除整組", rows(1) == ["框線 1"] && rowValue(2) == "-", "\(rows(2))")
+    shortcut(6, .maskCommand)
+    clickElement("圖層 1")
+    key(51); pause(250)
+    check("選取群組後 Delete 刪整組", rows(1) == ["框線 1"] && rowValue(2) == "-", "\(rows(2))")
+    shortcut(13, .maskCommand)
+    _ = waitFor(2000) { editorRect == nil }
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 移動群組的各種方式：選取工具拖、畫筆工具先點再拖、右鍵拖、⌘ 拖；都不畫新標註。
+func testGroupMove() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("移動群組：開啟標註", false); return }
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 100), (400, 200))
+    canvas.stroke((600, 100), (800, 200))
+    dragRow(1, to: 2, .onto)
+    let grouped = ["群組 1", "框線 2（群組 1）", "框線 1（群組 1）"]
+    check("移動群組：組成群組", rows(3) == grouped, "\(rows(3))")
+    tap("選取")
+    canvas.stroke((200, 150), (200, 200))
+    tap("箭頭")
+    canvas.tapPixel(200, 200)
+    canvas.stroke((200, 200), (300, 200))
+    escape(); pause(200)
+    canvas.stroke((300, 200), (300, 250), button: .right)
+    escape(); pause(200)
+    canvas.stroke((300, 250), (300, 300), flags: .maskCommand)
+    check("移動群組：沒有多出標註", rows(3) == grouped && rowValue(4) == "-", "\(rows(4))")
+    if frontmostIsSnip() { screenshot(canvas.frame, "group-move.png") }
+    guard let out = commitEditor() else { check("移動群組：輸出", false); return }
+    save(out.image, "group-move-out.png")
+    // 共位移 (+100, +150)：框線 1 在 x 300…500、框線 2 在 x 700…900，y 250…350。
+    check("四種方式累計整組位移",
+          isRedInk(pixel(out.image, 300, 300)) && isRedInk(pixel(out.image, 500, 300))
+          && isRedInk(pixel(out.image, 700, 300)) && isRedInk(pixel(out.image, 900, 300)),
+          "\(pixel(out.image, 300, 300)) \(pixel(out.image, 700, 300))")
+    check("原位置與拖曳路徑沒有殘留",
+          isPaper(pixel(out.image, 200, 150)) && isPaper(pixel(out.image, 600, 150))
+          && isPaper(pixel(out.image, 250, 200)) && isPaper(pixel(out.image, 300, 225)),
+          "\(pixel(out.image, 200, 150)) \(pixel(out.image, 250, 200))")
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// Shift＋點擊組成、加入、移出群組；繪圖工具下從清單選取群組後，在框內拖曳移動整組。
+func testGroupShift() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("Shift 群組：開啟標註", false); return }
+    func shiftTap(_ x: CGFloat, _ y: CGFloat) {
+        requireEditor()
+        let p = canvas.point(x, y)
+        mouse(.mouseMoved, p); pause(60)
+        mouse(.leftMouseDown, p, flags: .maskShift); pause(40)
+        mouse(.leftMouseUp, p, flags: .maskShift); pause(250)
+    }
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 100), (400, 200))
+    canvas.stroke((600, 100), (800, 200))
+    canvas.stroke((1000, 100), (1200, 200))
+    escape(); pause(200)
+    shiftTap(200, 150); shiftTap(600, 150); shiftTap(1100, 150)
+    check("Shift 連續點擊組成群組（含點框內）",
+          rows(4) == ["群組 1", "框線 3（群組 1）", "框線 2（群組 1）", "框線 1（群組 1）"] && rowValue(5) == "-", "\(rows(5))")
+    shiftTap(600, 150)
+    check("Shift 點成員移出群組",
+          rows(4) == ["框線 2", "群組 1", "框線 3（群組 1）", "框線 1（群組 1）"] && rowValue(5) == "-", "\(rows(5))")
+    escape(); pause(200)
+    clickElement("圖層 2")
+    canvas.stroke((300, 150), (300, 350))
+    check("繪圖工具下拖框內移動群組、不畫新框", rows(4) == ["框線 2", "群組 1", "框線 3（群組 1）", "框線 1（群組 1）"]
+          && rowValue(5) == "-", "\(rows(5))")
+    tap("直線"); tap("紅色")
+    canvas.stroke((600, 150), (800, 160), flags: .maskShift)
+    check("從標註上 Shift 拖曳仍畫線", rowValue(1) == "直線 1" && rowValue(6) == "-", "\(rows(6))")
+    if frontmostIsSnip() { screenshot(canvas.frame, "group-shift.png") }
+    guard let out = commitEditor() else { check("Shift 群組：輸出", false); return }
+    save(out.image, "group-shift-out.png")
+    check("群組成員整組下移、移出的不動",
+          isRedInk(pixel(out.image, 200, 350)) && isRedInk(pixel(out.image, 1000, 350))
+          && isPaper(pixel(out.image, 200, 150)) && isPaper(pixel(out.image, 1000, 150))
+          && isRedInk(pixel(out.image, 800, 130)),
+          "\(pixel(out.image, 200, 350)) \(pixel(out.image, 1000, 350)) \(pixel(out.image, 200, 150))")
+    check("Shift 拖曳的線吸附水平", isRedInk(pixel(out.image, 700, 150)) && isPaper(pixel(out.image, 700, 166)),
+          "\(pixel(out.image, 700, 150)) \(pixel(out.image, 700, 166))")
+    closeDial()
     onMain { textWindow.orderOut(nil) }
 }
 
@@ -2164,7 +2305,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),

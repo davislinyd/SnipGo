@@ -56,9 +56,26 @@ typealias ToolSettings = [AnnotationTool: ToolStyle]
 
 @Observable
 final class EditorModel {
-    var tool = AnnotationTool.arrow { didSet { selection = nil } }
-    /// 選取中的圖層在 `items` 中的位置。
-    var selection: Int? { didSet { onChange() } }
+    var tool = AnnotationTool.arrow {
+        didSet {
+            selection = nil
+            selectedGroup = nil
+        }
+    }
+    /// 選取中的圖層在 `items` 中的位置。與 `selectedGroup` 互斥。
+    var selection: Int? {
+        didSet {
+            if selection != nil { selectedGroup = nil }
+            onChange()
+        }
+    }
+    /// 選取中的整個群組。
+    var selectedGroup: Int? {
+        didSet {
+            if selectedGroup != nil { selection = nil }
+            onChange()
+        }
+    }
     private(set) var history: AnnotationHistory {
         didSet {
             status = ""
@@ -134,6 +151,7 @@ final class EditorModel {
     /// 新增並成為一個復原步驟。
     func add(_ annotation: Annotation, selecting: Bool = true) {
         selection = nil
+        selectedGroup = nil
         let index = history.add(annotation)
         selection = selecting ? index : nil
     }
@@ -171,8 +189,49 @@ final class EditorModel {
     }
 
     func removeSelected() {
+        if let selectedGroup { return removeGroup(selectedGroup) }
         guard let selection else { return }
         removeLayer(at: selection)
+    }
+
+    /// 畫布上點選：群組成員選取整個群組。
+    func select(_ index: Int?) {
+        if let group = index.flatMap({ items.indices.contains($0) ? items[$0].group : nil }) {
+            selectedGroup = group
+        } else {
+            selection = index
+        }
+    }
+
+    /// Shift＋點擊：加入選取中的群組或與選取中的圖層組成群組；點已選群組的成員則移出。
+    func toggleInGroup(_ index: Int) {
+        guard items.indices.contains(index) else { return }
+        let id = items[index].id
+        if let group = selectedGroup {
+            if items[index].group == group {
+                let others = members(of: group).map { items[$0].id }.filter { $0 != id }
+                changeLayers { $0.leaveGroup(id) }
+                // 群組解散時改選剩下那個。
+                if selectedGroup == nil, others.count == 1 {
+                    selectLayer(at: items.firstIndex { $0.id == others[0] } ?? -1)
+                }
+            } else if let top = members(of: group).last {
+                let target = items[top].id
+                changeLayers { $0.gather(id, with: target) }
+                selectedGroup = items.first { $0.id == id }?.group
+            }
+        } else if let selection, selection != index, items.indices.contains(selection) {
+            let target = items[selection].id
+            changeLayers { $0.gather(id, with: target) }
+            selectedGroup = items.first { $0.id == id }?.group
+        } else {
+            select(index)
+        }
+    }
+
+    /// 群組成員在 `items` 中的位置。
+    func members(of group: Int) -> [Int] {
+        items.indices.filter { items[$0].group == group }
     }
 
     // MARK: - 圖層清單
@@ -183,37 +242,55 @@ final class EditorModel {
         selection = index
     }
 
+    func selectGroup(_ group: Int) {
+        guard members(of: group).contains(where: { !items[$0].isHidden }) else { return }
+        selectedGroup = group
+    }
+
     func toggleVisibility(at index: Int) {
         changeLayers { $0[index].isHidden.toggle() }
     }
 
-    func moveLayer(from source: Int, to target: Int) {
-        changeLayers { $0.insert($0.remove(at: source), at: target) }
+    /// 有任一成員可見時全部隱藏，否則全部顯示。
+    func toggleGroupVisibility(_ group: Int) {
+        let indices = members(of: group)
+        let hides = indices.contains { !items[$0].isHidden }
+        changeLayers { layers in for index in indices { layers[index].isHidden = hides } }
     }
 
     func removeLayer(at index: Int) {
         changeLayers { $0.remove(at: index) }
     }
 
-    /// 改完清單後，選取仍跟著原本那一層；它被刪除或隱藏時取消。
-    private func changeLayers(_ change: (inout [AnnotationLayer]) -> Void) {
+    func removeGroup(_ group: Int) {
+        changeLayers { $0.removeAll { $0.group == group } }
+    }
+
+    /// 改完清單後，選取仍跟著原本那一層或群組；它被刪除、隱藏或解散時取消。
+    func changeLayers(_ change: (inout [AnnotationLayer]) -> Void) {
         let selected = selection.flatMap { items.indices.contains($0) ? items[$0].id : nil }
+        let group = selectedGroup
         var changed = items
         change(&changed)
+        changed.dissolveLoneGroups()
         selection = nil
+        selectedGroup = nil
         apply(changed)
         selection = changed.firstIndex { $0.id == selected && !$0.isHidden }
+        if let group, changed.contains(where: { $0.group == group && !$0.isHidden }) { selectedGroup = group }
     }
 
     func undo() {
         draft = nil
         selection = nil
+        selectedGroup = nil
         history.undo()
     }
 
     func redo() {
         draft = nil
         selection = nil
+        selectedGroup = nil
         history.redo()
     }
 }

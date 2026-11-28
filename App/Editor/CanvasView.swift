@@ -12,6 +12,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         /// 畫新標註；`hit` 是單擊時要選取的既有標註。
         case create(hit: Int?)
         case move(Annotation, index: Int)
+        /// 整個群組一起移動。
+        case moveGroup(Int)
         case handle(Annotation, index: Int, handle: Int)
         /// 拖線身：第一次移動時才插入節點。
         case bend(Annotation, index: Int)
@@ -28,6 +30,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var textOrigin = CGPoint.zero
     /// 正在改內容的既有文字。
     private var editingIndex: Int?
+    /// Shift＋按下的標註：放開時沒有拖曳就加入或移出群組。
+    private var shiftHit: Int?
 
     init(model: EditorModel) {
         self.model = model
@@ -91,22 +95,27 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         Renderer.draw(shown, over: image, unit: unit, in: context)
         context.restoreGState()
         if editingIndex == nil, let selected = model.selected { drawSelection(selected, in: context) }
+        if let box = model.selectedGroup.map(groupBox), !box.isNull { drawOutline(viewRect(box), in: context) }
+    }
+
+    /// 虛線外框。
+    private func drawOutline(_ rect: CGRect, in context: CGContext) {
+        let outline = rect.insetBy(dx: -3, dy: -3)
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setLineWidth(1)
+        context.setStrokeColor(gray: 0, alpha: 0.7)
+        context.stroke(outline)
+        context.setStrokeColor(gray: 1, alpha: 1)
+        context.setLineDash(phase: 0, lengths: [4, 3])
+        context.stroke(outline)
     }
 
     /// 選取框與握把只畫在畫面上，不進輸出。
     private func drawSelection(_ annotation: Annotation, in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
-        if case .line = annotation {} else {
-            let outline = viewRect(annotation.bounds(unit: unit)).insetBy(dx: -3, dy: -3)
-            context.setLineWidth(1)
-            context.setStrokeColor(gray: 0, alpha: 0.7)
-            context.stroke(outline)
-            context.setStrokeColor(gray: 1, alpha: 1)
-            context.setLineDash(phase: 0, lengths: [4, 3])
-            context.stroke(outline)
-            context.setLineDash(phase: 0, lengths: [])
-        }
+        if case .line = annotation {} else { drawOutline(viewRect(annotation.bounds(unit: unit)), in: context) }
         for handle in annotation.handles { drawHandle(viewPoint(handle), in: context) }
         if let grip = grip(of: annotation) {
             drawHandle(grip, size: 14, in: context)
@@ -166,6 +175,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         dragStart = point
         isDragging = false
         drag = .none
+        shiftHit = nil
 
         if event.clickCount == 2, handleDoubleClick(at: point) { return }
         if event.modifierFlags.contains(.command), beginMove(at: point) { return }
@@ -195,11 +205,25 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             }
             return
         }
+        if event.modifierFlags.contains(.shift),
+           let hit = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: true) {
+            shiftHit = hit
+            // 拖曳時照常畫線（角度吸附）。
+            if model.tool != .select {
+                drag = .create(hit: nil)
+                strokePoints = [target]
+            }
+            return
+        }
+        if let group = model.selectedGroup, groupHit(group, at: target) {
+            drag = .moveGroup(group)
+            return
+        }
         let hit = model.items.topmost(
             at: target, tolerance: tolerance, unit: unit, includingInterior: model.tool == .select)
         if model.tool == .select {
-            model.selection = hit
-            if let hit { drag = .move(model.items[hit].annotation, index: hit) }
+            model.select(hit)
+            if let hit { drag = moving(hit) }
         } else {
             drag = .create(hit: hit)
             strokePoints = [target]
@@ -231,6 +255,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             drag = .none
             isDragging = false
             strokePoints = []
+            shiftHit = nil
         }
         let point = convert(event.locationInWindow, from: nil)
         if isDragging {
@@ -246,6 +271,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             guard let created, isFreehand || Geometry.isDrag(from: dragStart, to: point) else { return }
             // 螢光筆常連續畫好幾筆，不自動選取，避免下一筆變成拖動上一筆。
             model.add(created, selecting: created.tool != .highlight)
+        } else if let shiftHit {
+            model.toggleInGroup(shiftHit)
         } else if case .create(let hit) = drag {
             click(at: imagePoint(point), hit: hit)
         }
@@ -269,15 +296,38 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         guard imageRect.contains(point) else { return false }
         let target = imagePoint(point)
         // 不會畫新標註，框內也算命中；重疊時以已選取的為準。
+        if let group = model.selectedGroup, groupHit(group, at: target) {
+            drag = .moveGroup(group)
+            return true
+        }
         let selectedHit = model.selection.flatMap { index in
             model.selected?.hits(target, tolerance: tolerance, unit: unit, includingInterior: true) == true ? index : nil
         }
-        guard let index = selectedHit
-            ?? model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: true)
+        if let selectedHit {
+            drag = .move(model.items[selectedHit].annotation, index: selectedHit)
+            return true
+        }
+        guard let index = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: true)
         else { return false }
-        model.selection = index
-        drag = .move(model.items[index].annotation, index: index)
+        model.select(index)
+        drag = moving(index)
         return true
+    }
+
+    /// 拖動第 `index` 層：群組成員整組移動。
+    private func moving(_ index: Int) -> Drag {
+        model.items[index].group.map { .moveGroup($0) } ?? .move(model.items[index].annotation, index: index)
+    }
+
+    /// 可見成員的外接矩形（像素），即畫面上的虛線外框。
+    private func groupBox(_ group: Int) -> CGRect {
+        model.members(of: group).filter { !model.items[$0].isHidden }
+            .reduce(CGRect.null) { $0.union(model.items[$1].annotation.bounds(unit: unit)) }
+    }
+
+    /// 虛線外框內都算，不分工具：繪圖工具下框線內部與成員間的空白也能拖。
+    private func groupHit(_ group: Int, at target: CGPoint) -> Bool {
+        groupBox(group).insetBy(dx: -tolerance, dy: -tolerance).contains(target)
     }
 
     private func update(to point: CGPoint, constrained: Bool) {
@@ -292,6 +342,12 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case .move(let original, let index):
             let start = imagePoint(dragStart)
             items[index].annotation = original.moved(by: CGVector(dx: target.x - start.x, dy: target.y - start.y))
+        case .moveGroup(let group):
+            let start = imagePoint(dragStart)
+            for index in items.indices where items[index].group == group {
+                items[index].annotation = items[index].annotation.moved(
+                    by: CGVector(dx: target.x - start.x, dy: target.y - start.y))
+            }
         case .handle(let original, let index, let handle):
             var end = target
             // 以前一個節點為基準；拖起點時以第二個節點為基準。
@@ -316,7 +372,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     /// 沒有拖曳：選取既有標註，或蓋章、輸入文字。
     private func click(at target: CGPoint, hit: Int?) {
         if let hit {
-            model.selection = hit
+            model.select(hit)
             return
         }
         switch model.tool {

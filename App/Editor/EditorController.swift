@@ -317,9 +317,14 @@ final class EditorController {
         case kVK_Return, kVK_ANSI_KeypadEnter: commit()
         case kVK_Escape:
             // 先取消選取，再放棄。
-            if model?.selection != nil { model?.selection = nil } else { escape() }
+            if model?.selection != nil || model?.selectedGroup != nil {
+                model?.selection = nil
+                model?.selectedGroup = nil
+            } else {
+                escape()
+            }
         case kVK_Delete, kVK_ForwardDelete:
-            guard model?.selection != nil else { return false }
+            guard model?.selection != nil || model?.selectedGroup != nil else { return false }
             model?.removeSelected()
         default: return false
         }

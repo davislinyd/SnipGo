@@ -78,6 +78,117 @@ struct LayerOrderTests {
     }
 }
 
+struct LayerGroupTests {
+    let area = CGRect(x: 0, y: 0, width: 100, height: 100)
+    var step: Annotation { .step(at: CGPoint(x: 50, y: 50), color: .red, size: 28) }
+    /// 由下到上 id 1…4。
+    var four: [AnnotationLayer] { Array(repeating: step, count: 4).layers }
+
+    @Test func joiningUngroupedLayersMakesANewGroupAboveTheTarget() {
+        var layers = four
+        layers.join(4, onto: 1)
+        #expect(layers.map(\.id) == [1, 4, 2, 3])
+        #expect(layers.map(\.group) == [1, 1, nil, nil])
+        layers.join(3, onto: 2)
+        #expect(layers.map(\.group) == [1, 1, 2, 2])
+    }
+
+    @Test func joiningAGroupedTargetAddsToItsGroup() {
+        var layers = four
+        layers.join(2, onto: 1)
+        layers.join(4, onto: 2)
+        #expect(layers.map(\.id) == [1, 2, 4, 3])
+        #expect(layers.map(\.group) == [1, 1, 1, nil])
+    }
+
+    @Test func movingSetsGroupAndKeepsOrder() {
+        var layers = four
+        layers.join(2, onto: 1)
+        // 移出群組到最上層。
+        layers.move([2], above: 4, group: nil)
+        #expect(layers.map(\.id) == [1, 3, 4, 2])
+        #expect(layers.map(\.group) == [1, nil, nil, nil])
+        layers.dissolveLoneGroups()
+        #expect(layers.allSatisfy { $0.group == nil })
+        // 整組移動。
+        layers.join(4, onto: 3)
+        layers.move([3, 4], above: nil, group: 2)
+        #expect(layers.map(\.id) == [3, 4, 1, 2])
+        #expect(layers.map(\.group) == [2, 2, nil, nil])
+    }
+
+    @Test func movingOntoItselfDoesNothing() {
+        var layers = four
+        layers.move([2], above: 2, group: nil)
+        layers.join(3, onto: 3)
+        #expect(layers == four)
+    }
+
+    @Test func newLayersDoNotSplitAGroup() {
+        var layers = [Annotation.mosaic(area), step, .mosaic(area)].layers
+        layers.join(3, onto: 1)
+        layers.join(2, onto: 3)
+        // 由下到上：馬賽克 1、馬賽克 3、編號章 2，同一群組。
+        #expect(layers.insert(.mosaic(area)) == 3)
+        #expect(layers.map(\.group) == [1, 1, 1, nil])
+    }
+
+    /// Shift 點選加入：貼著群組放在原本那一側。
+    @Test func gatheringKeepsTheSideItCameFrom() {
+        var layers = Array(repeating: step, count: 5).layers
+        layers.gather(4, with: 2)
+        // 4 在 2 上方：放到群組最上面，3 不動。
+        #expect(layers.map(\.id) == [1, 2, 4, 3, 5])
+        #expect(layers.map(\.group) == [nil, 1, 1, nil, nil])
+        layers.gather(1, with: 4)
+        // 1 在群組下方：放到群組最下面。
+        #expect(layers.map(\.id) == [1, 2, 4, 3, 5])
+        #expect(layers.map(\.group) == [1, 1, 1, nil, nil])
+        layers.gather(5, with: 2)
+        #expect(layers.map(\.id) == [1, 2, 4, 5, 3])
+        #expect(layers.map(\.group) == [1, 1, 1, 1, nil])
+        // 已在群組中不變。
+        let before = layers
+        layers.gather(2, with: 4)
+        #expect(layers == before)
+    }
+
+    @Test func gatheringMovesALayerOutOfItsOldGroup() {
+        var layers = four
+        layers.gather(2, with: 1)
+        layers.gather(4, with: 3)
+        layers.gather(3, with: 1)
+        #expect(layers.map(\.id) == [1, 2, 3, 4])
+        #expect(layers.map(\.group) == [1, 1, 1, 2])
+        layers.dissolveLoneGroups()
+        #expect(layers.map(\.group) == [1, 1, 1, nil])
+    }
+
+    @Test func leavingFromTheMiddleMovesAboveTheGroup() {
+        var layers = four
+        layers.gather(2, with: 1)
+        layers.gather(3, with: 2)
+        layers.leaveGroup(2)
+        #expect(layers.map(\.id) == [1, 3, 2, 4])
+        #expect(layers.map(\.group) == [1, 1, nil, nil])
+        // 在邊緣只清掉群組。
+        layers.leaveGroup(1)
+        #expect(layers.map(\.id) == [1, 3, 2, 4])
+        #expect(layers.map(\.group) == [nil, 1, nil, nil])
+    }
+
+    @Test func undoRestoresGroups() {
+        var history = AnnotationHistory(items: four)
+        var grouped = history.items
+        grouped.join(3, onto: 1)
+        history.apply(grouped)
+        history.undo()
+        #expect(history.items == four)
+        history.redo()
+        #expect(history.items.map(\.group) == [1, 1, nil, nil])
+    }
+}
+
 /// 座標原點在左上；unit = 1。
 struct LayerRenderingTests {
     let white = makeCanvas(width: 200, height: 120) { _ in .init(gray: 1, alpha: 1) }

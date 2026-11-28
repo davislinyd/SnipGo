@@ -105,11 +105,14 @@ public struct AnnotationLayer: Equatable, Sendable, Identifiable {
     public let id: Int
     public var annotation: Annotation
     public var isHidden: Bool
+    /// 所屬群組；同群組的圖層在陣列中相鄰。
+    public var group: Int?
 
-    public init(id: Int, annotation: Annotation, isHidden: Bool = false) {
+    public init(id: Int, annotation: Annotation, isHidden: Bool = false, group: Int? = nil) {
         self.id = id
         self.annotation = annotation
         self.isHidden = isHidden
+        self.group = group
     }
 }
 
@@ -125,9 +128,60 @@ extension [AnnotationLayer] {
             default: 2
             }
         }
-        let index = lastIndex { rank($0.annotation) <= rank(annotation) }.map { $0 + 1 } ?? 0
+        var index = lastIndex { rank($0.annotation) <= rank(annotation) }.map { $0 + 1 } ?? 0
+        // 不切開群組。
+        while index > 0, index < count, let group = self[index].group, self[index - 1].group == group { index += 1 }
         insert(AnnotationLayer(id: (map(\.id).max() ?? 0) + 1, annotation: annotation), at: index)
         return index
+    }
+
+    /// `id` 層移到 `target` 層正上方並加入其群組；`target` 不在群組時兩者組成新群組。
+    public mutating func join(_ id: Int, onto target: Int) {
+        guard id != target, let anchor = first(where: { $0.id == target }) else { return }
+        let group = anchor.group ?? (compactMap(\.group).max() ?? 0) + 1
+        if let index = firstIndex(where: { $0.id == target }) { self[index].group = group }
+        move([id], above: target, group: group)
+    }
+
+    /// 把 `ids`（由下到上，保持相對順序）移到 `anchor` 層正上方（nil 為最底層），群組設為 `group`。
+    public mutating func move(_ ids: [Int], above anchor: Int?, group: Int?) {
+        let moving = Set(ids)
+        guard anchor.map({ !moving.contains($0) }) ?? true else { return }
+        var picked = filter { moving.contains($0.id) }
+        guard !picked.isEmpty else { return }
+        removeAll { moving.contains($0.id) }
+        for index in picked.indices { picked[index].group = group }
+        let index = anchor.flatMap { id in firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+        insert(contentsOf: picked, at: index)
+    }
+
+    /// `id` 層加入 `target` 層的群組（`target` 不在群組時兩者組成新群組），貼著群組放在它原本所在的一側，盡量少改疊放順序。
+    public mutating func gather(_ id: Int, with target: Int) {
+        guard id != target, let from = firstIndex(where: { $0.id == id }),
+              let anchor = firstIndex(where: { $0.id == target }) else { return }
+        let group = self[anchor].group ?? (compactMap(\.group).max() ?? 0) + 1
+        guard self[from].group != group else { return }
+        self[anchor].group = group
+        var layer = remove(at: from)
+        layer.group = group
+        let members = indices.filter { self[$0].group == group }
+        insert(layer, at: from <= members[0] ? members[0] : members[members.count - 1] + 1)
+    }
+
+    /// `id` 層離開群組；位在群組中間時移到群組正上方，維持成員相鄰。
+    public mutating func leaveGroup(_ id: Int) {
+        guard let index = firstIndex(where: { $0.id == id }), let group = self[index].group else { return }
+        var layer = remove(at: index)
+        layer.group = nil
+        let members = indices.filter { self[$0].group == group }
+        let isInside = members.first.map { $0 < index } == true && members.last.map { $0 >= index } == true
+        insert(layer, at: isInside ? members[members.count - 1] + 1 : index)
+    }
+
+    /// 只剩一個成員的群組解散。
+    public mutating func dissolveLoneGroups() {
+        let counts = Dictionary(grouping: compactMap(\.group), by: { $0 }).mapValues(\.count)
+        for index in indices where self[index].group.map({ counts[$0] == 1 }) == true { self[index].group = nil }
     }
 
     /// 編號章的號碼：依建立順序，與疊放順序及是否隱藏無關。
