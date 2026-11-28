@@ -1577,28 +1577,31 @@ func testLayers() {
     tap("框線"); tap("藍色"); tap("實線"); slide("粗細", 0.1); canvas.stroke((750, 200), (900, 400))
     tap("馬賽克"); canvas.stroke((1100, 250), (1250, 350))
     tap("編號章"); tap("紅色"); canvas.tapPixel(800, 460); canvas.tapPixel(950, 460)
-    let initial = ["編號章 2", "編號章 1", "框線", "直線", "馬賽克"]
+    let initial = ["編號章 2", "編號章 1", "框線 1", "直線 1", "馬賽克 1"]
     check("清單由上到下、馬賽克預設在底層", rows(5) == initial, "\(rows(5))")
+    tap("框線"); canvas.stroke((1000, 380), (1100, 440))
+    check("同類圖層依建立順序編號", rowValue(1) == "框線 2" && rowValue(4) == "框線 1", "\(rows(6))")
+    shortcut(6, .maskCommand)
     dragRow(5, to: 1)
-    check("拖曳列到最上層", rows(5) == ["馬賽克", "編號章 2", "編號章 1", "框線", "直線"], "\(rows(5))")
+    check("拖曳列到最上層", rows(5) == ["馬賽克 1", "編號章 2", "編號章 1", "框線 1", "直線 1"], "\(rows(5))")
     shortcut(6, .maskCommand)
     check("排序可復原", rows(5) == initial, "\(rows(5))")
     shortcut(6, [.maskCommand, .maskShift])
     dragRow(2, to: 3)
-    check("改順序不改編號", rows(3) == ["馬賽克", "編號章 1", "編號章 2"], "\(rows(3))")
+    check("改順序不改編號", rows(3) == ["馬賽克 1", "編號章 1", "編號章 2"], "\(rows(3))")
     clickElement("圖層 4 顯示切換")
-    check("隱藏圖層", rowValue(4) == "框線（隱藏）", rowValue(4))
+    check("隱藏圖層", rowValue(4) == "框線 1（隱藏）", rowValue(4))
     clickElement("圖層 5"); tap("綠色")
     if let r = elementFrame("圖層 1"), let last = elementFrame("圖層 5"), frontmostIsSnip() {
         screenshot(CGRect(x: 16, y: r.minY - 50, width: 252, height: last.maxY - r.minY + 70), "layers-panel.png")
         screenshot(canvas.frame, "layers-canvas.png")
     }
     clickElement("圖層 2 刪除")
-    check("從清單刪除、編號重排", rows(4) == ["馬賽克", "編號章 1", "框線（隱藏）", "直線"], "\(rows(4))")
+    check("從清單刪除、編號重排", rows(4) == ["馬賽克 1", "編號章 1", "框線 1（隱藏）", "直線 1"], "\(rows(4))")
     tap("圖層"); pause(200)
     check("圖層按鈕可收起清單", elementFrame("圖層 1") == nil)
     tap("圖層"); pause(200)
-    check("圖層按鈕可再打開", rowValue(1) == "馬賽克")
+    check("圖層按鈕可再打開", rowValue(1) == "馬賽克 1")
     guard let out = commitEditor() else { check("圖層：輸出", false); return }
     save(out.image, "layers.png")
     check("上層馬賽克蓋住下面的線", isPaper(pixel(out.image, 1175, 300)))
@@ -1606,7 +1609,7 @@ func testLayers() {
     check("隱藏的框線不輸出", isPaper(pixel(out.image, 750, 240)), "\(pixel(out.image, 750, 240))")
     check("刪除的編號章不輸出、另一個保留", isPaper(pixel(out.image, 780, 460)) && isRedInk(pixel(out.image, 930, 460)))
     guard openEditor(canvas.pixels) != nil else { check("圖層：再次開啟", false); return }
-    check("再次開啟保留順序與隱藏", rows(4) == ["馬賽克", "編號章 1", "框線（隱藏）", "直線"], "\(rows(4))")
+    check("再次開啟保留順序與隱藏", rows(4) == ["馬賽克 1", "編號章 1", "框線 1（隱藏）", "直線 1"], "\(rows(4))")
     shortcut(13, .maskCommand)
     _ = waitFor(2000) { editorRect == nil }
     onMain { textWindow.orderOut(nil) }
@@ -1661,7 +1664,7 @@ func testPictureInPicture() {
     guard let canvas = openBlankEditor() else { check("子母畫面：開啟標註", false); return }
     check("有暫存時可貼上", button("貼上暫存截圖").map { attribute($0, kAXEnabledAttribute) as? Bool == true } ?? false)
     shortcut(9, .maskCommand)
-    check("⌘V 貼上成為圖層", rowValue(1) == "圖片", rowValue(1))
+    check("⌘V 貼上成為圖層", rowValue(1) == "圖片 1", rowValue(1))
     // 預設在可見範圍中央、維持螢幕上的原尺寸：(660, 190)–(860, 350)。拖右下角加寬，高度依比例。
     canvas.stroke((860, 350), (960, 352))
     guard let out = commitEditor() else { check("子母畫面：輸出", false); return }
@@ -1678,7 +1681,7 @@ func testPictureInPicture() {
     check("交換後畫布換成暫存圖", abs(swapped.width - 100) <= 1 && abs(swapped.height - 80) <= 1, "\(swapped)")
     shortcut(6, .maskCommand)
     let undone = canvasFrame() ?? .zero
-    check("交換可復原", abs(undone.width - 760) <= 1 && rowValue(1) == "圖片", "\(undone)")
+    check("交換可復原", abs(undone.width - 760) <= 1 && rowValue(1) == "圖片 1", "\(undone)")
     shortcut(6, [.maskCommand, .maskShift])
     if let frame = canvasFrame(), frontmostIsSnip() { screenshot(stageArea(frame), "pip-swapped-stage.png") }
     guard let flipped = commitEditor() else { check("子母畫面：交換後輸出", false); return }

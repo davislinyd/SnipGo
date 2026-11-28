@@ -19,7 +19,7 @@ struct LayerPanel: View {
 
     var body: some View {
         let layers = Array(model.items.reversed())
-        let numbers = model.items.stepNumbers
+        let numbers = model.items.layerNumbers
         VStack(alignment: .leading, spacing: 2 * pixelUnit) {
             PixelText(string: "圖層", color: Color(hex: 0xffdc66))
             if layers.isEmpty {
@@ -146,14 +146,22 @@ struct LayerPanel: View {
     ]
 }
 
+private extension [AnnotationLayer] {
+    /// 同類圖層依建立順序編號，與編號章一致：改順序不變，刪除後重排。
+    var layerNumbers: [Int: Int] {
+        Dictionary(grouping: self, by: \.annotation.tool).values.reduce(into: [:]) { result, group in
+            for (offset, id) in group.map(\.id).sorted().enumerated() { result[id] = offset + 1 }
+        }
+    }
+}
+
 private extension Annotation {
     func layerName(number: Int?) -> String {
         switch self {
         case .text(let string, _, _, _):
             let flat = string.split(whereSeparator: \.isNewline).joined(separator: " ")
             return flat.count > 5 ? flat.prefix(4) + "…" : flat
-        case .step: return "\(tool.title) \(number ?? 0)"
-        default: return tool.title
+        default: return "\(tool.title) \(number ?? 0)"
         }
     }
 
