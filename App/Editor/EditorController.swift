@@ -38,6 +38,7 @@ final class EditorController {
             onUndo: { [weak self] in self?.edit { $0.undo() } },
             onRedo: { [weak self] in self?.edit { $0.redo() } },
             onFinishText: { [weak canvas] in canvas?.finishTextEditing() },
+            onTextColor: { [weak canvas] in canvas?.recolorText($0) ?? false },
             onToggleLayers: { [weak self] in self?.toggleLayers() },
             onDiscard: { [weak self] in self?.discard() },
             onCommit: { [weak self] in self?.commit() }))

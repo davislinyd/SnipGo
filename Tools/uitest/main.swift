@@ -1411,6 +1411,63 @@ func testMultiline() {
     onMain { textWindow.orderOut(nil) }
 }
 
+/// 文字標註：反白部分字改色、白底、框線、對齊。
+func testTextStyle() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("文字樣式：開啟標註", false); return }
+    // 先畫一條粗藍線，白底蓋住它才看得出來。
+    tap("直線"); tap("藍色"); tap("實線"); slide("粗細", 1.0)
+    canvas.stroke((560, 140), (1450, 140))
+    tap("文字"); tap("紅色"); slide("字級", 0.15); tap("靠左")
+    canvas.tapPixel(700, 120); paste("AAAA BBBB")
+    for _ in 0..<4 { shortcut(123, .maskShift) }
+    tap("綠色")
+    check("反白改色後仍在輸入", elementFrame("標註文字") != nil)
+    shortcut(36)
+    // 新增後即選取：白底與框線套用到它。
+    tap("白色底色"); tap("文字框線")
+    shortcut(53)
+    // 第二段：關掉白底與框線、置中。
+    tap("白色底色"); tap("文字框線"); tap("置中")
+    canvas.tapPixel(700, 330); paste("H"); shortcut(36, .maskShift); paste("HHHHHHHHHH")
+    if frontmostIsSnip() { screenshot(stageArea(canvas.frame), "text-style-editing.png") }
+    shortcut(36)
+    if frontmostIsSnip() { screenshot(stageArea(canvas.frame), "text-style.png") }
+    // 還原文字工具預設，避免影響後續項目。
+    shortcut(53); tap("靠左")
+    // 雙擊重新編輯再結束，局部顏色應保留。
+    doubleClick(canvas.point(750, 145))
+    check("雙擊第一段可修改", elementFrame("標註文字") != nil)
+    shortcut(36); shortcut(53)
+    guard let out = commitEditor() else { check("文字樣式：輸出", false); return }
+    save(out.image, "text-style.png")
+
+    func columns(_ r: CGRect, _ match: ([Int]) -> Bool) -> [Int] {
+        stride(from: Int(r.minX), to: Int(r.maxX), by: 1).filter { x in
+            stride(from: Int(r.minY), to: Int(r.maxY), by: 2).contains { match(pixel(out.image, x, $0)) }
+        }
+    }
+    let line = CGRect(x: 700, y: 125, width: 700, height: 45)
+    let green = columns(line, isGreenInk)
+    let red = columns(line, isRedInk)
+    // 右側的紅色框線不算。
+    let redText = red.filter { $0 < (green.max() ?? 0) }
+    check("反白的字改色、其餘維持原色",
+          green.count > 20 && redText.count > 20 && (redText.max() ?? .max) < (green.min() ?? 0),
+          "red \(red.min() ?? -1)…\(red.max() ?? -1) green \(green.min() ?? -1)…\(green.max() ?? -1)")
+    check("白底蓋住後方線條", isPaper(pixel(out.image, 694, 140)) && isBlueInk(pixel(out.image, 580, 140)),
+          "\(pixel(out.image, 694, 140)) \(pixel(out.image, 580, 140))")
+    check("框線為文字色", !columns(CGRect(x: 670, y: 130, width: 26, height: 20), isRedInk).isEmpty)
+    let first = columns(CGRect(x: 690, y: 335, width: 600, height: 40), isRedInk)
+    let second = columns(CGRect(x: 690, y: 395, width: 600, height: 40), isRedInk)
+    check("置中：短行在長行中間",
+          (first.min() ?? 0) > (second.min() ?? .max) + 80 && (first.max() ?? .max) < (second.max() ?? 0) - 80,
+          "first \(first.min() ?? -1)…\(first.max() ?? -1) second \(second.min() ?? -1)…\(second.max() ?? -1)")
+    check("第二段沒有白底", !columns(CGRect(x: 640, y: 335, width: 50, height: 90), isPaper).isEmpty)
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
 func rowValue(_ n: Int) -> String {
     guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == "圖層 \(n)" })
     else { return "-" }
@@ -1981,7 +2038,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("layers", testLayers),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),

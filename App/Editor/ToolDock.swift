@@ -14,6 +14,8 @@ struct ToolDock: View {
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onFinishText: () -> Void
+    /// 輸入中改文字色；回傳 true 代表只改了反白的字。
+    let onTextColor: (AnnotationColor) -> Bool
     let onToggleLayers: () -> Void
     let onDiscard: () -> Void
     let onCommit: () -> Void
@@ -65,6 +67,21 @@ struct ToolDock: View {
         case .text:
             fontButton
             slider("字級", \.size, 12...96)
+            HStack(spacing: pixelUnit) {
+                ForEach(TextAlign.allCases, id: \.self) { alignment in
+                    choice(alignment.title, isSelected: model.style.alignment == alignment, rows: alignment.icon) {
+                        model.restyle { $0.alignment = alignment }
+                    }
+                }
+            }
+            HStack(spacing: pixelUnit) {
+                choice("白色底色", isSelected: model.style.hasBackground, rows: Self.backgroundIcon) {
+                    model.restyle { $0.hasBackground.toggle() }
+                }
+                choice("文字框線", isSelected: model.style.hasBorder, rows: Self.borderIcon) {
+                    model.restyle { $0.hasBorder.toggle() }
+                }
+            }
         case .spotlight: PixelText(string: "拖曳框出要打亮的範圍")
         case .mosaic: PixelText(string: "拖曳框出要遮蔽的範圍")
         case .select: PixelText(string: "點選標註即可移動或修改")
@@ -76,6 +93,7 @@ struct ToolDock: View {
             color.title, isSelected: model.style.color == color, rows: Self.gem,
             palette: PixelPalette(accent: Color(cgColor: color.cgColor))
         ) {
+            if model.activeKind == .text, onTextColor(color) { return }
             model.restyle { $0.color = color }
         }
     }
@@ -238,6 +256,28 @@ struct ToolDock: View {
         ".kaaassk.",
         "..kassk..",
         "...kkk...",
+        ".........",
+    ]
+    private static let backgroundIcon = [
+        ".........",
+        ".wwwwwww.",
+        ".wwwwwww.",
+        ".ww.k.ww.",
+        ".w.k.k.w.",
+        ".w.kkk.w.",
+        ".w.k.k.w.",
+        ".wwwwwww.",
+        ".........",
+    ]
+    private static let borderIcon = [
+        ".........",
+        ".yyyyyyy.",
+        ".y.....y.",
+        ".y..w..y.",
+        ".y.w.w.y.",
+        ".y.www.y.",
+        ".y.w.w.y.",
+        ".yyyyyyy.",
         ".........",
     ]
     private static let cursor = ["w...", "ww..", "www.", "wwww", "www.", "ww..", "w..."]
@@ -454,6 +494,27 @@ private extension LineDash {
         let blank = "......."
         // 點線只有一列才看得出是圓點。
         return [blank, blank, blank, middle, self == .dotted ? blank : middle, blank, blank]
+    }
+}
+
+private extension TextAlign {
+    var title: String {
+        switch self {
+        case .left: "靠左"
+        case .center: "置中"
+        case .right: "靠右"
+        }
+    }
+
+    /// 長短交錯的四行，短行依對齊方式貼邊。
+    var icon: [String] {
+        let short = switch self {
+        case .left: "wwww..."
+        case .center: ".wwwww."
+        case .right: "...wwww"
+        }
+        let blank = "......."
+        return [blank, "wwwwwww", blank, short, blank, "wwwwwww", blank, short, blank].map { ".\($0)." }
     }
 }
 

@@ -30,16 +30,42 @@ public struct LineStyle: Equatable, Sendable {
     }
 }
 
+public enum TextAlign: CaseIterable, Sendable {
+    case left, center, right
+}
+
 public struct TextStyle: Equatable, Sendable {
     public var color: AnnotationColor
     /// nil 代表系統預設字型。
     public var fontFamily: String?
     public var size: CGFloat
+    /// 多行時各行在文字區塊內的對齊方式。
+    public var alignment: TextAlign
+    public var hasBackground: Bool
+    /// 框線顏色與 `color` 相同。
+    public var hasBorder: Bool
 
-    public init(color: AnnotationColor, fontFamily: String? = nil, size: CGFloat = 18) {
+    public init(
+        color: AnnotationColor, fontFamily: String? = nil, size: CGFloat = 18, alignment: TextAlign = .left,
+        hasBackground: Bool = false, hasBorder: Bool = false
+    ) {
         self.color = color
         self.fontFamily = fontFamily
         self.size = size
+        self.alignment = alignment
+        self.hasBackground = hasBackground
+        self.hasBorder = hasBorder
+    }
+}
+
+/// 一段改用其他顏色的文字。`range` 以 UTF-16 位置計，與 NSString 一致。
+public struct TextColorRun: Equatable, Sendable {
+    public var range: Range<Int>
+    public var color: AnnotationColor
+
+    public init(range: Range<Int>, color: AnnotationColor) {
+        self.range = range
+        self.color = color
     }
 }
 
@@ -53,8 +79,8 @@ public enum Annotation: Equatable, Sendable {
     case spotlight(CGRect)
     /// 編號章，`at` 是圓心；號碼依建立順序。
     case step(at: CGPoint, color: AnnotationColor, size: CGFloat)
-    /// `at` 是文字左上角；可含換行。
-    case text(String, at: CGPoint, style: TextStyle)
+    /// `at` 是文字左上角；可含換行。`colors` 以外的字用 `style.color`。
+    case text(String, at: CGPoint, style: TextStyle, colors: [TextColorRun] = [])
     case mosaic(CGRect)
 }
 

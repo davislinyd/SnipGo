@@ -91,8 +91,8 @@ public enum Renderer {
             case .step(let center, let color, let size):
                 drawStep(
                     numbers[layer.id] ?? 0, at: center, color: color, diameter: size * unit, unit: unit, in: context)
-            case .text(let string, let origin, let style):
-                drawText(string, at: origin, style: style, unit: unit, in: context)
+            case .text(let string, let origin, let style, let colors):
+                drawText(string, at: origin, style: style, colors: colors, unit: unit, in: context)
             case .mosaic(let rect):
                 drawMosaic(rect, of: image, block: mosaicBlock * unit, in: context)
             case .spotlight:
@@ -116,12 +116,22 @@ public enum Renderer {
         return CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)!
     }
 
-    /// 文字佔用的範圍（像素）。
+    /// 文字佔用的範圍（像素），含底色或框線。
     public static func textRect(_ string: String, at origin: CGPoint, style: TextStyle, unit: CGFloat) -> CGRect {
-        let lines = textLines(string, style: style, unit: unit)
-        return CGRect(
+        let block = textBlock(textLines(string, style: style, colors: [], unit: unit), at: origin)
+        return style.hasBackground || style.hasBorder ? textBox(block, style: style, unit: unit) : block
+    }
+
+    private static func textBlock(_ lines: [TextLine], at origin: CGPoint) -> CGRect {
+        CGRect(
             origin: origin,
             size: CGSize(width: lines.map(\.width).max() ?? 0, height: lines.reduce(0) { $0 + $1.height }))
+    }
+
+    /// 底色與框線的外緣：文字區塊四周留字級四分之一的內距。
+    private static func textBox(_ block: CGRect, style: TextStyle, unit: CGFloat) -> CGRect {
+        let pad = style.size * 0.25 * unit
+        return block.insetBy(dx: -pad, dy: -pad)
     }
 
     private struct TextLine {
@@ -132,10 +142,24 @@ public enum Renderer {
     }
 
     /// 以換行分段；空行仍佔一行高度。
-    private static func textLines(_ string: String, style: TextStyle, unit: CGFloat) -> [TextLine] {
+    private static func textLines(
+        _ string: String, style: TextStyle, colors: [TextColorRun], unit: CGFloat
+    ) -> [TextLine] {
         let font = font(style, size: style.size * unit)
-        return string.split(separator: "\n", omittingEmptySubsequences: false).map { part in
-            let line = textLine(String(part), color: style.color.cgColor, font: font)
+        let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+        let text = NSMutableAttributedString(string: string, attributes: [
+            .init(kCTFontAttributeName as String): font, colorKey: style.color.cgColor,
+        ])
+        for run in colors {
+            let range = run.range.clamped(to: 0..<text.length)
+            text.addAttribute(colorKey, value: run.color.cgColor, range: NSRange(range))
+        }
+        var location = 0
+        return (string as NSString).components(separatedBy: "\n").map { part in
+            let length = (part as NSString).length
+            let line = CTLineCreateWithAttributedString(
+                text.attributedSubstring(from: NSRange(location: location, length: length)))
+            location += length + 1
             var ascent: CGFloat = 0, descent: CGFloat = 0
             let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
             // 中文等替代字型可能比指定字型高。
@@ -323,12 +347,37 @@ public enum Renderer {
     }
 
     private static func drawText(
-        _ string: String, at origin: CGPoint, style: TextStyle, unit: CGFloat, in context: CGContext
+        _ string: String, at origin: CGPoint, style: TextStyle, colors: [TextColorRun], unit: CGFloat,
+        in context: CGContext
     ) {
+        let lines = textLines(string, style: style, colors: colors, unit: unit)
+        let block = textBlock(lines, at: origin)
+        if style.hasBackground || style.hasBorder {
+            let border = 2 * unit
+            // 描邊內縮半寬，整條線落在 `textRect` 內。
+            let box = textBox(block, style: style, unit: unit).insetBy(dx: border / 2, dy: border / 2)
+            let path = CGPath(roundedRect: box, cornerWidth: 3 * unit, cornerHeight: 3 * unit, transform: nil)
+            if style.hasBackground {
+                context.setFillColor(gray: 1, alpha: 1)
+                context.addPath(path)
+                context.fillPath()
+            }
+            if style.hasBorder {
+                context.setStrokeColor(style.color.cgColor)
+                context.setLineWidth(border)
+                context.addPath(path)
+                context.strokePath()
+            }
+        }
+        let shift: CGFloat = switch style.alignment {
+        case .left: 0
+        case .center: 0.5
+        case .right: 1
+        }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         var top = origin.y
-        for line in textLines(string, style: style, unit: unit) {
-            context.textPosition = CGPoint(x: origin.x, y: top + line.ascent)
+        for line in lines {
+            context.textPosition = CGPoint(x: origin.x + (block.width - line.width) * shift, y: top + line.ascent)
             CTLineDraw(line.line, context)
             top += line.height
         }

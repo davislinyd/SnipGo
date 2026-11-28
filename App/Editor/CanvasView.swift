@@ -305,10 +305,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
         let target = imagePoint(point)
         guard let index = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: false),
-              case .text(let string, let origin, _) = model.items[index].annotation
+              case .text(let string, let origin, _, let colors) = model.items[index].annotation
         else { return false }
         model.selection = index
-        beginTextEditing(at: origin, replacing: index, string: string)
+        beginTextEditing(at: origin, replacing: index, string: string, colors: colors)
         return true
     }
 
@@ -352,23 +352,27 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         // 先交回焦點，讓輸入法組字中的內容寫回欄位。
         window?.makeFirstResponder(self)
         // 結尾的空行不保留。
-        var string = field.stringValue
+        let content = field.attributedStringValue
+        var string = content.string
         while string.last?.isNewline == true { string.removeLast() }
         field.removeFromSuperview()
         let isBlank = string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let index = editingIndex {
             editingIndex = nil
             var items = model.items
-            guard items.indices.contains(index), case .text(_, let origin, let style) = items[index].annotation
+            guard items.indices.contains(index), case .text(_, let origin, let style, _) = items[index].annotation
             else { return }
             if isBlank {
                 model.removeLayer(at: index)
             } else {
-                items[index].annotation = .text(string, at: origin, style: style)
+                let colors = Self.colorRuns(in: content, length: string.utf16.count, base: style.color)
+                items[index].annotation = .text(string, at: origin, style: style, colors: colors)
                 model.apply(items)
             }
         } else if !isBlank {
-            model.add(.text(string, at: textOrigin, style: model.style(of: .text).text))
+            let style = model.style(of: .text).text
+            let colors = Self.colorRuns(in: content, length: string.utf16.count, base: style.color)
+            model.add(.text(string, at: textOrigin, style: style, colors: colors))
         }
         needsDisplay = true
     }
@@ -382,13 +386,27 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
-    private func beginTextEditing(at origin: CGPoint, replacing index: Int? = nil, string: String = "") {
+    private func beginTextEditing(
+        at origin: CGPoint, replacing index: Int? = nil, string: String = "", colors: [TextColorRun] = []
+    ) {
         textOrigin = origin
         editingIndex = index
-        let field = NSTextField(string: string)
+        let style = textFieldStyle
+        let font = textFieldFont(style)
+        let base = Self.colorAttributes(style.color).merging([.font: font]) { $1 }
+        let content = NSMutableAttributedString(string: string, attributes: base)
+        for run in colors {
+            let range = run.range.clamped(to: 0..<content.length)
+            content.addAttributes(Self.colorAttributes(run.color), range: NSRange(range))
+        }
+        let field = NSTextField(string: "")
+        // 可對反白的字個別設色。
+        field.allowsEditingTextAttributes = true
+        field.font = font
+        field.textColor = NSColor(cgColor: style.color.cgColor)
+        field.attributedStringValue = content
         field.isBordered = false
         field.drawsBackground = true
-        field.backgroundColor = .textBackgroundColor.withAlphaComponent(0.6)
         field.focusRingType = .none
         field.usesSingleLineMode = false
         field.maximumNumberOfLines = 0
@@ -400,18 +418,73 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         textField = field
         styleTextField()
         window?.makeFirstResponder(field)
+        // 空白欄位輸入的字沿用主色。
+        (field.currentEditor() as? NSTextView)?.typingAttributes.merge(base) { $1 }
         needsDisplay = true
     }
 
-    /// 輸入框的字型、顏色、位置與大小跟著目前樣式與內容。
+    private var textFieldStyle: TextStyle {
+        editingIndex == nil ? model.style(of: .text).text : model.style.text
+    }
+
+    private func textFieldFont(_ style: TextStyle) -> NSFont {
+        Renderer.font(style, size: style.size * unit / pixelsPerPoint) as NSFont
+    }
+
+    private static let colorKey = NSAttributedString.Key("SnipGoAnnotationColor")
+
+    /// 顯示用的 NSColor 加上對應的 `AnnotationColor`，結束時據此還原各段顏色。
+    private static func colorAttributes(_ color: AnnotationColor) -> [NSAttributedString.Key: Any] {
+        [.foregroundColor: NSColor(cgColor: color.cgColor) ?? .red, colorKey: color]
+    }
+
+    /// 與主色不同的連續範圍；沒有標記的字視為主色。
+    private static func colorRuns(in text: NSAttributedString, length: Int, base: AnnotationColor) -> [TextColorRun] {
+        var runs: [TextColorRun] = []
+        text.enumerateAttribute(colorKey, in: NSRange(location: 0, length: min(length, text.length))) { value, range, _ in
+            guard let color = value as? AnnotationColor, color != base else { return }
+            let span = range.location..<NSMaxRange(range)
+            if let last = runs.last, last.range.upperBound == span.lowerBound, last.color == color {
+                runs[runs.count - 1].range = last.range.lowerBound..<span.upperBound
+            } else {
+                runs.append(TextColorRun(range: span, color: color))
+            }
+        }
+        return runs
+    }
+
+    /// 輸入中改色：有反白時只改反白的字並回傳 true；否則整段改色並回傳 false，由呼叫端改主色。
+    func recolorText(_ color: AnnotationColor) -> Bool {
+        guard let editor = textField?.currentEditor() as? NSTextView, let storage = editor.textStorage
+        else { return false }
+        let attributes = Self.colorAttributes(color)
+        let selected = editor.selectedRange()
+        if selected.length > 0 {
+            storage.addAttributes(attributes, range: selected)
+            return true
+        }
+        storage.addAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        editor.typingAttributes.merge(attributes) { $1 }
+        return false
+    }
+
+    /// 輸入框的字型、對齊、位置與大小跟著目前樣式與內容；顏色保留各字自己的。
     private func styleTextField() {
         guard let field = textField else { return }
-        let style = editingIndex == nil ? model.style(of: .text).text : model.style.text
-        let size = style.size * unit / pixelsPerPoint
-        let font = Renderer.font(style, size: size) as NSFont
-        field.font = font
-        field.textColor = NSColor(cgColor: style.color.cgColor)
-        (field.currentEditor() as? NSTextView)?.font = font
+        let style = textFieldStyle
+        let font = textFieldFont(style)
+        let alignment: NSTextAlignment = switch style.alignment {
+        case .left: .left
+        case .center: .center
+        case .right: .right
+        }
+        field.alignment = alignment
+        if let editor = field.currentEditor() as? NSTextView, let storage = editor.textStorage {
+            storage.addAttribute(.font, value: font, range: NSRange(location: 0, length: storage.length))
+            editor.typingAttributes[.font] = font
+            editor.alignment = alignment
+        }
+        field.backgroundColor = style.hasBackground ? .white : .textBackgroundColor.withAlphaComponent(0.6)
         let point = viewPoint(textOrigin)
         // 結尾是換行時補一個字，讓空行也算進高度。
         let text = field.stringValue
@@ -420,10 +493,19 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         ).boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading])
-        // 欄位內有約 2pt 的左右留白。
-        field.frame = CGRect(
-            x: point.x - 2, y: point.y,
-            width: max(80, bounds.maxX - point.x, measured.width + 10), height: measured.height.rounded(.up) + 2)
+        // 欄位內有約 2pt 的左右留白。置中與靠右時欄位寬度貼齊文字，對齊位置才與成品一致。
+        let height = measured.height.rounded(.up) + 2
+        switch style.alignment {
+        case .left:
+            field.frame = CGRect(
+                x: point.x - 2, y: point.y, width: max(80, bounds.maxX - point.x, measured.width + 10), height: height)
+        case .center:
+            let width = measured.width + 10
+            field.frame = CGRect(x: point.x + measured.width / 2 - width / 2, y: point.y, width: width, height: height)
+        case .right:
+            let width = measured.width + 10
+            field.frame = CGRect(x: point.x + measured.width + 2 - width, y: point.y, width: width, height: height)
+        }
     }
 
     func controlTextDidChange(_ notification: Notification) {

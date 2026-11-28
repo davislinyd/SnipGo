@@ -130,6 +130,64 @@ struct AnnotationRenderingTests {
         #expect(inked(CGRect(x: 0, y: 70, width: 200, height: 50)) == 0)
     }
 
+    /// 範圍內符合條件的像素數。
+    func count(_ image: CGImage, _ rect: CGRect, _ match: ([UInt8]) -> Bool) -> Int {
+        var count = 0
+        for y in Int(rect.minY)..<Int(rect.maxY) {
+            for x in Int(rect.minX)..<Int(rect.maxX) where match(pixel(image, x: x, y: y)) { count += 1 }
+        }
+        return count
+    }
+
+    @Test func colorRunsRecolorOnlyTheirCharacters() throws {
+        let origin = CGPoint(x: 10, y: 40)
+        let style = TextStyle(color: .red, size: 24)
+        let split = Renderer.textRect("HHHH ", at: origin, style: style, unit: 1).maxX
+        let image = try render([.text(
+            "HHHH HHHH", at: origin, style: style, colors: [TextColorRun(range: 5..<9, color: .blue)])])
+        let left = CGRect(x: 10, y: 40, width: split - 10, height: 30)
+        let right = CGRect(x: split, y: 40, width: 190 - split, height: 30)
+        #expect(count(image, left, isRed) > 30)
+        #expect(count(image, left, isBlue) == 0)
+        #expect(count(image, right, isBlue) > 30)
+        #expect(count(image, right, isRed) == 0)
+    }
+
+    @Test(arguments: [(TextAlign.left, 0.0), (.center, 0.5), (.right, 1.0)])
+    func shortLineFollowsAlignment(alignment: TextAlign, shift: Double) throws {
+        let origin = CGPoint(x: 20, y: 10)
+        let style = TextStyle(color: .red, size: 24, alignment: alignment)
+        let block = Renderer.textRect("H\nHHHHHH", at: origin, style: style, unit: 1)
+        let short = Renderer.textRect("H", at: origin, style: style, unit: 1)
+        let image = try render([.text("H\nHHHHHH", at: origin, style: style)])
+        // 第一行（短行）實際有墨的最左欄。
+        let firstInk = (Int(block.minX)..<Int(block.maxX)).first { x in
+            count(image, CGRect(x: CGFloat(x), y: origin.y, width: 1, height: short.height), isRed) > 0
+        }
+        let expected = origin.x + (block.width - short.width) * shift
+        #expect(abs(CGFloat(try #require(firstInk)) - expected) < 4)
+    }
+
+    @Test func backgroundAndBorderSurroundTheText() throws {
+        let gray = makeCanvas(width: 200, height: 120) { _ in .init(gray: 0.5, alpha: 1) }
+        let origin = CGPoint(x: 40, y: 40)
+        let plain = TextStyle(color: .red, size: 24)
+        let boxed = TextStyle(color: .red, size: 24, hasBackground: true, hasBorder: true)
+        let block = Renderer.textRect("HH", at: origin, style: plain, unit: 1)
+        let box = Renderer.textRect("HH", at: origin, style: boxed, unit: 1)
+        #expect(box == block.insetBy(dx: -6, dy: -6))
+
+        let image = try render([.text("HH", at: origin, style: boxed)], over: gray)
+        // 內距區是白底，框邊是文字色，框外不變。
+        #expect(isWhite(pixel(image, x: Int(block.minX) - 3, y: Int(block.midY))))
+        #expect(isRed(pixel(image, x: Int(box.minX) + 1, y: Int(box.midY))))
+        #expect(isRed(pixel(image, x: Int(box.midX), y: Int(box.maxY) - 1)))
+        #expect(pixel(image, x: Int(box.minX) - 2, y: Int(box.midY)) == pixel(image, x: 5, y: 5))
+
+        let bare = try render([.text("HH", at: origin, style: plain)], over: gray)
+        #expect(!isWhite(pixel(bare, x: Int(block.minX) - 3, y: Int(block.midY))))
+    }
+
     @Test func mosaicAveragesEachBlockAndLeavesTheRestUntouched() throws {
         // 2px 黑白棋盤格。
         let checker = makeCanvas(width: 96, height: 96) { point in

@@ -69,7 +69,7 @@ extension Annotation {
         case .rectangle(let rect, _), .spotlight(let rect), .mosaic(let rect): rect
         case .step(let center, _, let size):
             CGRect(origin: center, size: .zero).insetBy(dx: -size * unit / 2, dy: -size * unit / 2)
-        case .text(let string, let origin, let style):
+        case .text(let string, let origin, let style, _):
             Renderer.textRect(string, at: origin, style: style, unit: unit)
         }
     }
@@ -98,7 +98,8 @@ extension Annotation {
             .highlight(points: points.map(shift), color: color, width: width)
         case .spotlight(let rect): .spotlight(shift(rect))
         case .step(let center, let color, let size): .step(at: shift(center), color: color, size: size)
-        case .text(let string, let origin, let style): .text(string, at: shift(origin), style: style)
+        case .text(let string, let origin, let style, let colors):
+            .text(string, at: shift(origin), style: style, colors: colors)
         case .mosaic(let rect): .mosaic(shift(rect))
         }
     }

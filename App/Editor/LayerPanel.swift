@@ -149,7 +149,7 @@ struct LayerPanel: View {
 private extension Annotation {
     func layerName(number: Int?) -> String {
         switch self {
-        case .text(let string, _, _):
+        case .text(let string, _, _, _):
             let flat = string.split(whereSeparator: \.isNewline).joined(separator: " ")
             return flat.count > 5 ? flat.prefix(4) + "…" : flat
         case .step: return "\(tool.title) \(number ?? 0)"
@@ -161,7 +161,7 @@ private extension Annotation {
         switch self {
         case .line(_, let style, _), .rectangle(_, let style): style.color
         case .highlight(_, let color, _), .step(_, let color, _): color
-        case .text(_, _, let style): style.color
+        case .text(_, _, let style, _): style.color
         case .spotlight, .mosaic: nil
         }
     }

@@ -34,6 +34,9 @@ struct ToolStyle: Equatable {
     var dash = LineDash.solid
     var size: CGFloat = 18
     var fontFamily: String?
+    var alignment = TextAlign.left
+    var hasBackground = false
+    var hasBorder = false
 
     static func initial(_ tool: AnnotationTool) -> ToolStyle {
         switch tool {
@@ -189,10 +192,13 @@ extension Annotation {
         case .step(_, let color, let size):
             result.color = color
             result.size = size
-        case .text(_, _, let style):
+        case .text(_, _, let style, _):
             result.color = style.color
             result.size = style.size
             result.fontFamily = style.fontFamily
+            result.alignment = style.alignment
+            result.hasBackground = style.hasBackground
+            result.hasBorder = style.hasBorder
         case .spotlight, .mosaic:
             break
         }
@@ -206,7 +212,9 @@ extension Annotation {
         case .rectangle(let rect, _): .rectangle(rect, style: style.line)
         case .highlight(let points, _, _): .highlight(points: points, color: style.color, width: style.width)
         case .step(let center, _, _): .step(at: center, color: style.color, size: style.size)
-        case .text(let string, let origin, _): .text(string, at: origin, style: style.text)
+        // 整段改色時局部顏色一併清除。
+        case .text(let string, let origin, let old, let colors):
+            .text(string, at: origin, style: style.text, colors: old.color == style.color ? colors : [])
         case .spotlight, .mosaic: self
         }
     }
@@ -214,5 +222,9 @@ extension Annotation {
 
 extension ToolStyle {
     var line: LineStyle { LineStyle(color: color, width: width, dash: dash) }
-    var text: TextStyle { TextStyle(color: color, fontFamily: fontFamily, size: size) }
+    var text: TextStyle {
+        TextStyle(
+            color: color, fontFamily: fontFamily, size: size, alignment: alignment, hasBackground: hasBackground,
+            hasBorder: hasBorder)
+    }
 }
