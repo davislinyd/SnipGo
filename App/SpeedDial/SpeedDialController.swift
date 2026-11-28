@@ -20,7 +20,10 @@ final class SpeedDialController {
         self.hotKeys = hotKeys
     }
 
-    func show(_ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void) {
+    func show(
+        _ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void,
+        onStash: @escaping () -> Void
+    ) {
         dismiss()
         let panel = SpeedDialPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -33,14 +36,14 @@ final class SpeedDialController {
         panel.animationBehavior = .none
 
         let content = FirstMouseHostingView(rootView: SpeedDialView(
-            session: session, onAnnotate: onAnnotate, onEditText: onEditText,
+            session: session, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash,
             onClose: { [weak self] in self?.close() }))
         let size = content.fittingSize
         panel.contentView = content
         self.panel = panel
         present(panel, size: size)
         startCountdown(for: panel, session: session)
-        registerKeys(session, onAnnotate: onAnnotate, onEditText: onEditText)
+        registerKeys(session, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash)
     }
 
     /// 立即移除所有面板，回傳視窗編號供下一次擷取排除。
@@ -79,7 +82,8 @@ final class SpeedDialController {
 
     /// 面板不會成為 key，收不到一般按鍵，只能暫時註冊全域快捷鍵；面板關閉時立即解除。
     private func registerKeys(
-        _ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void
+        _ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void,
+        onStash: @escaping () -> Void
     ) {
         let keys: [(Int, () -> Void)] = [
             (kVK_ANSI_S, { session.save() }),
@@ -91,6 +95,7 @@ final class SpeedDialController {
             (kVK_ANSI_P, { session.select(.png) }),
             (kVK_ANSI_J, { session.select(.jpeg) }),
             (kVK_ANSI_E, { if session.recognizedText != nil { onEditText() } }),
+            (kVK_ANSI_K, onStash),
             (kVK_ANSI_W, { [weak self] in self?.close() }),
         ]
         for (keyCode, action) in keys {

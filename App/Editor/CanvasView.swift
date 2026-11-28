@@ -18,8 +18,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case none
     }
 
-    private let image: CGImage
-    private let unit: CGFloat
     private let model: EditorModel
     private var drag = Drag.none
     private var dragStart = CGPoint.zero
@@ -31,9 +29,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     /// 正在改內容的既有文字。
     private var editingIndex: Int?
 
-    init(image: CGImage, unit: CGFloat, model: EditorModel) {
-        self.image = image
-        self.unit = unit
+    init(model: EditorModel) {
         self.model = model
         super.init(frame: .zero)
         // 在暗場上浮起。
@@ -65,6 +61,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         styleTextField()
     }
 
+    /// 底圖可能在編輯中交換。
+    private var image: CGImage { model.canvas.image }
+    private var unit: CGFloat { model.canvas.unit }
     private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
     /// 顯示大小由舞台決定（含縮放），這裡只維持比例。
     private var imageRect: CGRect { Geometry.fitRect(imageSize, in: bounds, maxScale: .infinity) }
@@ -148,6 +147,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     private func imagePoint(_ point: CGPoint) -> CGPoint {
         Geometry.imagePoint(point, in: imageRect, imageSize: imageSize)
+    }
+
+    /// 貼上暫存截圖，置於畫面上看得到的範圍中央。
+    func paste() {
+        finishTextEditing()
+        let stage = superview.map { convert($0.bounds, from: $0) } ?? bounds
+        let visible = stage.intersection(imageRect)
+        model.paste(at: imagePoint(CGPoint(x: visible.midX, y: visible.midY)))
     }
 
     // MARK: - 滑鼠
@@ -339,7 +346,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case .spotlight: .spotlight(rect)
         case .mosaic: .mosaic(rect)
         case .step: .step(at: end, color: style.color, size: style.size)
-        case .select, .text: nil
+        case .select, .text, .image: nil
         }
     }
 

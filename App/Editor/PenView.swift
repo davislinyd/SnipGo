@@ -23,7 +23,7 @@ private extension AnnotationTool {
         case .select: Self.gloveSprite
         case .arrow: Self.arrowSprite
         case .line: Self.rulerSprite
-        case .rectangle: Self.frameSprite
+        case .rectangle, .image: Self.frameSprite
         case .highlight: Self.brushSprite
         case .spotlight: Self.lanternSprite
         case .step: Self.stampSprite

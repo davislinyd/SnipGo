@@ -18,10 +18,15 @@ public struct EditRecipe: Equatable, Sendable {
     public var scale: OutputScale
     public var format: ImageFormat
     public var layers: [AnnotationLayer]
+    /// 交換過底圖時取代原圖；nil 代表原圖。
+    public var base: Backdrop?
 
-    public init(scale: OutputScale = .full, format: ImageFormat = .png, layers: [AnnotationLayer] = []) {
+    public init(
+        scale: OutputScale = .full, format: ImageFormat = .png, layers: [AnnotationLayer] = [], base: Backdrop? = nil
+    ) {
         self.scale = scale
         self.format = format
         self.layers = layers
+        self.base = base
     }
 }

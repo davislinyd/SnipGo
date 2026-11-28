@@ -32,6 +32,11 @@ final class CaptureSession {
     let sourceOrigin: CGPoint?
     private let clipboard: ClipboardWriter
 
+    /// 目前的底圖：交換過時是另一張截圖。
+    var base: CGImage { recipe.base?.image ?? original }
+    /// 底圖的螢幕倍率。
+    var unit: CGFloat { recipe.base?.unit ?? screenScale }
+
     init(original: CGImage, screenScale: CGFloat, sourceOrigin: CGPoint?, clipboard: ClipboardWriter) {
         self.original = original
         self.screenScale = screenScale
@@ -69,20 +74,31 @@ final class CaptureSession {
         recopy()
     }
 
-    /// 套用標註並寫入剪貼簿；寫入失敗時保留原本的標註。
-    func apply(_ layers: [AnnotationLayer]) async throws {
-        let previous = recipe.layers
+    /// 套用標註與底圖並寫入剪貼簿；寫入失敗時保留原本的內容。
+    func apply(_ layers: [AnnotationLayer], base: Backdrop?) async throws {
+        let previous = recipe
         // 舊文字可能含新馬賽克要遮蔽的內容。
-        if layers != previous { recognizedText = nil }
+        if layers != previous.layers || base != previous.base { recognizedText = nil }
         recipe.layers = layers
+        recipe.base = base
         refreshThumbnail()
         do {
             try await copy()
         } catch {
-            recipe.layers = previous
+            recipe = previous
             refreshThumbnail()
             throw error
         }
+    }
+
+    /// 含標註的全解析度結果，供暫存後貼到其他截圖。
+    func flattened() async -> Backdrop? {
+        guard let image = await Renderer.annotatedInBackground(base, recipe.layers, unit: unit) else {
+            report("暫存失敗")
+            return nil
+        }
+        status = SessionStatus(kind: .success, message: "已暫存 \(image.width) × \(image.height)")
+        return Backdrop(image: image, unit: unit)
     }
 
     func save() {
@@ -105,12 +121,12 @@ final class CaptureSession {
         recognizedText = nil
         status = SessionStatus(kind: .progress, message: "辨識中…")
         let started = ContinuousClock.now
-        let layers = recipe.layers
+        let layers = recipe.layers, base = base, unit = unit
         Task {
             defer { isRecognizing = false }
             do {
                 // 套用失敗就中止，不可退回未遮蔽的原圖。
-                guard let image = Renderer.redacted(original, layers, unit: screenScale)
+                guard let image = Renderer.redacted(base, layers, unit: unit)
                 else { throw CaptureError.noImage }
                 guard let text = try await clipboard.writeText({ try await TextRecognizer.recognize(image) })
                 else { return }
@@ -132,11 +148,11 @@ final class CaptureSession {
     private func refreshThumbnail() {
         // 先清掉，避免剛加上馬賽克時仍顯示舊的未遮蔽縮圖。
         thumbnail = nil
-        let layers = recipe.layers
+        let layers = recipe.layers, base = base, unit = unit
         Task {
             let image = await Renderer.thumbnailInBackground(
-                original, layers, unit: screenScale, fitting: Self.thumbnailLimit)
-            if layers == recipe.layers { thumbnail = image }
+                base, layers, unit: unit, fitting: Self.thumbnailLimit)
+            if layers == recipe.layers, base === self.base { thumbnail = image }
         }
     }
 

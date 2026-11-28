@@ -1620,6 +1620,49 @@ func testStagePlacement() {
 }
 
 /// 整個螢幕的大圖：視窗需縮小放得下。影像含選單列，不存檔。
+/// 子母畫面：暫存紅色截圖 → 貼到白底截圖 → 等比縮放 → 交換底圖與復原。
+func testPictureInPicture() {
+    requireFront()
+    guard captureRegion(CGPoint(x: 220, y: 220), CGPoint(x: 320, y: 300)) != nil, dialRect != nil else {
+        check("子母畫面：截第一張", false); return
+    }
+    key(40, .maskAlternate)
+    check("⌥K 暫存", waitFor(2000) { hasText("已暫存 \(Int(100 * S)) × \(Int(80 * S))") } != nil)
+    pause(300)
+    guard let canvas = openBlankEditor() else { check("子母畫面：開啟標註", false); return }
+    check("有暫存時可貼上", button("貼上暫存截圖").map { attribute($0, kAXEnabledAttribute) as? Bool == true } ?? false)
+    shortcut(9, .maskCommand)
+    check("⌘V 貼上成為圖層", rowValue(1) == "圖片", rowValue(1))
+    // 預設在可見範圍中央、維持螢幕上的原尺寸：(660, 190)–(860, 350)。拖右下角加寬，高度依比例。
+    canvas.stroke((860, 350), (960, 352))
+    guard let out = commitEditor() else { check("子母畫面：輸出", false); return }
+    save(out.image, "pip.png")
+    check("子畫面在中央", matches(pixel(out.image, 700, 200), red) && isPaper(pixel(out.image, 650, 300)), "\(pixel(out.image, 700, 200))")
+    check("拖角落等比縮放", matches(pixel(out.image, 950, 420), red) && isPaper(pixel(out.image, 970, 300)) && isPaper(pixel(out.image, 800, 440)),
+          "\(pixel(out.image, 950, 420)) \(pixel(out.image, 970, 300)) \(pixel(out.image, 800, 440))")
+
+    guard let again = openEditor(canvas.pixels) else { check("子母畫面：再次開啟", false); return }
+    tap("選取"); again.tapPixel(800, 300)
+    if frontmostIsSnip() { screenshot(stageArea(again.frame), "pip-editor.png") }
+    tap("交換底圖")
+    let swapped = canvasFrame() ?? .zero
+    check("交換後畫布換成暫存圖", abs(swapped.width - 100) <= 1 && abs(swapped.height - 80) <= 1, "\(swapped)")
+    shortcut(6, .maskCommand)
+    let undone = canvasFrame() ?? .zero
+    check("交換可復原", abs(undone.width - 760) <= 1 && rowValue(1) == "圖片", "\(undone)")
+    shortcut(6, [.maskCommand, .maskShift])
+    if let frame = canvasFrame(), frontmostIsSnip() { screenshot(stageArea(frame), "pip-swapped-stage.png") }
+    guard let flipped = commitEditor() else { check("子母畫面：交換後輸出", false); return }
+    save(flipped.image, "pip-swapped.png")
+    check("交換後輸出為暫存圖尺寸", flipped.image.width == Int(100 * S) && flipped.image.height == Int(80 * S),
+          "\(flipped.image.width)x\(flipped.image.height)")
+    // 原底圖縮成子畫面，位置依原子畫面的相對位置。
+    check("原底圖成為子畫面", isPaper(pixel(flipped.image, 106, 91)) && matches(pixel(flipped.image, 5, 5), red)
+          && matches(pixel(flipped.image, 106, 140), red),
+          "\(pixel(flipped.image, 106, 91)) \(pixel(flipped.image, 106, 140))")
+    onMain { textWindow.orderOut(nil) }
+}
+
 func testAnnotateFullScreen() {
     requireFront()
     park()
@@ -2089,7 +2132,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),

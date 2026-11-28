@@ -56,10 +56,15 @@ public enum Renderer {
         return context.makeImage()
     }
 
-    /// 只套用可見的馬賽克，供 OCR 使用。
+    /// 只套用可見的馬賽克與貼圖，供 OCR 使用。
     public static func redacted(_ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat) -> CGImage? {
-        let mosaics = layers.filter { if case .mosaic = $0.annotation { !$0.isHidden } else { false } }
-        return mosaics.isEmpty ? image : annotated(image, mosaics, unit: unit)
+        let kept = layers.filter {
+            switch $0.annotation {
+            case .mosaic, .image: !$0.isHidden
+            default: false
+            }
+        }
+        return kept.isEmpty ? image : annotated(image, kept, unit: unit)
     }
 
     /// 在原點左上的 context 中正向畫出影像。
@@ -78,6 +83,12 @@ public enum Renderer {
         let spotlights = visible.compactMap { if case .spotlight(let rect) = $0.annotation { rect } else { nil } }
         let dimmed = visible.last { if case .spotlight = $0.annotation { true } else { false } }?.id
         let numbers = layers.stepNumbers
+        let pictures = visible.compactMap {
+            if case .image(let picture, let rect) = $0.annotation { (picture.image, rect) } else { nil }
+        }
+        let hasMosaic = visible.contains { if case .mosaic = $0.annotation { true } else { false } }
+        // 馬賽克取樣原圖加所有貼圖：貼圖在馬賽克之上時本來就蓋住，結果等同取樣下方內容。
+        let source = pictures.isEmpty || !hasMosaic ? image : composite(image, pictures) ?? image
         for layer in visible {
             context.saveGState()
             switch layer.annotation {
@@ -94,7 +105,10 @@ public enum Renderer {
             case .text(let string, let origin, let style, let colors):
                 drawText(string, at: origin, style: style, colors: colors, unit: unit, in: context)
             case .mosaic(let rect):
-                drawMosaic(rect, of: image, block: mosaicBlock * unit, in: context)
+                drawMosaic(rect, of: source, block: mosaicBlock * unit, in: context)
+            case .image(let picture, let rect):
+                context.interpolationQuality = .high
+                drawImage(picture.image, in: rect, context: context)
             case .spotlight:
                 guard layer.id == dimmed else { break }
                 drawSpotlight(
@@ -103,6 +117,17 @@ public enum Renderer {
             }
             context.restoreGState()
         }
+    }
+
+    private static func composite(_ image: CGImage, _ pictures: [(CGImage, CGRect)]) -> CGImage? {
+        guard let context = bitmap(width: image.width, height: image.height, like: image, alpha: .premultipliedFirst)
+        else { return nil }
+        context.translateBy(x: 0, y: CGFloat(image.height))
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        drawImage(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), context: context)
+        for (picture, rect) in pictures { drawImage(picture, in: rect, context: context) }
+        return context.makeImage()
     }
 
     /// 指定字型不存在時退回系統粗體。

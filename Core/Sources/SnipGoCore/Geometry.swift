@@ -40,6 +40,17 @@ public enum Geometry {
         return CGRect(origin: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), size: size)
     }
 
+    /// 貼圖的預設範圍（底圖像素）：維持螢幕上的原尺寸，最大為底圖寬高各一半；中心在 `center`，整張留在底圖內。
+    public static func pasteRect(
+        _ size: CGSize, unit: CGFloat, onto base: CGSize, unit baseUnit: CGFloat, center: CGPoint
+    ) -> CGRect {
+        let natural = CGSize(width: size.width * baseUnit / unit, height: size.height * baseUnit / unit)
+        let fitted = fitRect(natural, in: CGRect(x: 0, y: 0, width: base.width / 2, height: base.height / 2), maxScale: 1)
+        let rect = CGRect(
+            x: center.x - fitted.width / 2, y: center.y - fitted.height / 2, width: fitted.width, height: fitted.height)
+        return clamped(rect, in: CGRect(origin: .zero, size: base))
+    }
+
     /// 以 `anchor` 為中心改成 `size`：錨點下的影像位置不動。
     public static func zoomed(_ frame: CGRect, to size: CGSize, around anchor: CGPoint) -> CGRect {
         let fx = (anchor.x - frame.minX) / frame.width, fy = (anchor.y - frame.minY) / frame.height

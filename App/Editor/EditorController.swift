@@ -8,6 +8,10 @@ final class EditorController {
     private var panel: StagePanel?
     private var canvas: CanvasView?
     private var layerList: NSView?
+    private var dock: NSView?
+    private var screen: NSScreen?
+    /// 原圖在螢幕內的位置；底圖換回原圖時沿用。
+    private var originalSource: CGPoint?
     private var model: EditorModel?
     private var session: CaptureSession?
     private var onCommit: () -> Void = {}
@@ -15,7 +19,7 @@ final class EditorController {
     private var settings = ToolSettings()
     private var isCommitting = false
     /// 按過一次 Esc 時的標註內容；內容沒變再按一次才放棄。
-    private var escapeArmed: [AnnotationLayer]?
+    private var escapeArmed: EditRecipe?
     /// 截圖在螢幕上的原尺寸（point），縮放 100% 的基準。
     private var naturalSize = CGSize.zero
     /// 預設版面的畫布位置，也是縮放下限。
@@ -26,13 +30,15 @@ final class EditorController {
 
     var isActive: Bool { panel != nil }
 
-    /// 若已有開著的舞台，其內容放棄。
-    func show(_ session: CaptureSession, onCommit: @escaping () -> Void) {
+    /// 若已有開著的舞台，其內容放棄。`stash` 是可貼上的暫存截圖。
+    func show(_ session: CaptureSession, stash: Backdrop?, onCommit: @escaping () -> Void) {
         close()
         guard let (screen, source) = Self.placement(of: session) else { return }
 
-        let model = EditorModel(layers: session.recipe.layers, settings: settings)
-        let canvas = CanvasView(image: session.original, unit: session.screenScale, model: model)
+        let model = EditorModel(
+            original: Backdrop(image: session.original, unit: session.screenScale), base: session.recipe.base,
+            layers: session.recipe.layers, stash: stash, settings: settings)
+        let canvas = CanvasView(model: model)
         let dock = FirstMouseHostingView(rootView: ToolDock(
             model: model,
             onUndo: { [weak self] in self?.edit { $0.undo() } },
@@ -40,16 +46,10 @@ final class EditorController {
             onFinishText: { [weak canvas] in canvas?.finishTextEditing() },
             onTextColor: { [weak canvas] in canvas?.recolorText($0) ?? false },
             onToggleLayers: { [weak self] in self?.toggleLayers() },
+            onPaste: { [weak canvas] in canvas?.paste() },
+            onSwapBase: { [weak self] in self?.edit { $0.swapBase() } },
             onDiscard: { [weak self] in self?.discard() },
             onCommit: { [weak self] in self?.commit() }))
-
-        let natural = CGSize(
-            width: CGFloat(session.original.width) / session.screenScale,
-            height: CGFloat(session.original.height) / session.screenScale)
-        let topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
-        let layout = Geometry.stageLayout(
-            imageSize: natural, source: source, dockSize: dock.fittingSize, screen: screen.frame.size,
-            topInset: topInset)
 
         let stage = StageView(frame: CGRect(origin: .zero, size: screen.frame.size))
         stage.onBackgroundClick = { [weak canvas] in canvas?.finishTextEditing() }
@@ -58,19 +58,8 @@ final class EditorController {
             zoom(to: zoomScale * (1 + event.magnification), around: stage.convert(event.locationInWindow, from: nil))
         }
         stage.onScroll = { [weak self] in self?.scroll($0) }
-        canvas.frame = layout.image
-        // 像素畫需落在整數座標上才不會糊。
-        dock.frame = CGRect(
-            origin: CGPoint(x: layout.dock.minX.rounded(), y: layout.dock.minY.rounded()), size: layout.dock.size)
         let list = FirstMouseHostingView(rootView: LayerPanel(
             model: model, onFinishText: { [weak canvas] in canvas?.finishTextEditing() }))
-        let side = Geometry.sidePanel(
-            size: LayerPanel.size, avoiding: [layout.image, dock.frame], screen: screen.frame.size, topInset: topInset)
-        list.frame = CGRect(
-            origin: CGPoint(x: side.frame.minX.rounded(), y: side.frame.minY.rounded()), size: side.frame.size)
-        // 放得下才預設打開，避免一開始就蓋住內容。
-        model.showsLayers = side.isClear
-        list.isHidden = !side.isClear
         stage.addSubview(canvas)
         stage.addSubview(dock)
         stage.addSubview(list)
@@ -83,18 +72,53 @@ final class EditorController {
 
         self.panel = panel
         self.canvas = canvas
+        self.dock = dock
         layerList = list
         self.model = model
         self.session = session
         self.onCommit = onCommit
-        naturalSize = natural
-        fitFrame = layout.image
+        self.screen = screen
+        originalSource = source
+
+        // 交換過底圖時，畫布與原圖在螢幕上的位置無關。
+        let isSourced = session.recipe.base == nil
+        let isClear = arrange(source: isSourced ? source : nil)
+        // 放得下才預設打開，避免一開始就蓋住內容。
+        model.showsLayers = isClear
+        list.isHidden = !isClear
+        model.onBaseChange = { [weak self, weak model] in
+            guard let self, let model else { return }
+            _ = arrange(source: model.history.base == nil ? originalSource : nil)
+        }
 
         AppFocus.take()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(canvas)
-        let start = source.map { CGRect(origin: $0, size: natural) } ?? layout.image
+        let start = isSourced ? source.map { CGRect(origin: $0, size: naturalSize) } ?? fitFrame : fitFrame
         animateEntrance(stage: stage, canvas: canvas, from: start, dock: dock, list: list)
+    }
+
+    /// 依目前底圖排畫布、筆盒與圖層清單；回傳圖層清單是否不會蓋住其他內容。
+    private func arrange(source: CGPoint?) -> Bool {
+        guard let screen, let canvas, let dock, let list = layerList, let model else { return false }
+        let base = model.canvas
+        let natural = CGSize(width: base.size.width / base.unit, height: base.size.height / base.unit)
+        let topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
+        let layout = Geometry.stageLayout(
+            imageSize: natural, source: source, dockSize: dock.fittingSize, screen: screen.frame.size,
+            topInset: topInset)
+        canvas.frame = layout.image
+        canvas.needsDisplay = true
+        // 像素畫需落在整數座標上才不會糊。
+        dock.frame = CGRect(
+            origin: CGPoint(x: layout.dock.minX.rounded(), y: layout.dock.minY.rounded()), size: layout.dock.size)
+        let side = Geometry.sidePanel(
+            size: LayerPanel.size, avoiding: [layout.image, dock.frame], screen: screen.frame.size, topInset: topInset)
+        list.frame = CGRect(
+            origin: CGPoint(x: side.frame.minX.rounded(), y: side.frame.minY.rounded()), size: side.frame.size)
+        naturalSize = natural
+        fitFrame = layout.image
+        return side.isClear
     }
 
     /// 截圖所在的螢幕與螢幕內原點；原螢幕已移除時改用游標所在螢幕並置中。
@@ -234,13 +258,13 @@ final class EditorController {
     private func commit() {
         guard !isCommitting, let session, let panel else { return }
         canvas?.finishTextEditing()
-        guard let layers = model?.history.items else { return }
+        guard let history = model?.history else { return }
         isCommitting = true
         let completion = onCommit
         Task {
             defer { isCommitting = false }
             do {
-                try await session.apply(layers)
+                try await session.apply(history.items, base: history.base)
                 // 寫入期間舞台可能已被關閉或換成另一張。
                 guard self.panel === panel else { return }
                 close()
@@ -262,11 +286,11 @@ final class EditorController {
     /// 有未儲存的修改時，第一次 Esc 只提醒。
     private func escape() {
         guard let model, let session else { return }
-        let items = model.history.items
-        if items == session.recipe.layers || items == escapeArmed {
+        let edits = EditRecipe(layers: model.history.items, base: model.history.base)
+        if edits == EditRecipe(layers: session.recipe.layers, base: session.recipe.base) || edits == escapeArmed {
             discard()
         } else {
-            escapeArmed = items
+            escapeArmed = edits
             model.status = "再按一次 Esc 放棄標註"
         }
     }
@@ -276,6 +300,9 @@ final class EditorController {
         panel?.orderOut(nil)
         panel = nil
         canvas = nil
+        dock = nil
+        screen = nil
+        originalSource = nil
         layerList = nil
         model = nil
         session = nil
@@ -310,6 +337,9 @@ final class EditorController {
 
         switch (key, isShifted) {
         case ("c", false): commit()
+        case ("v", false):
+            guard model?.stash != nil else { return false }
+            canvas?.paste()
         case ("z", false): edit { $0.undo() }
         case ("z", true): edit { $0.redo() }
         case ("w", false): discard()

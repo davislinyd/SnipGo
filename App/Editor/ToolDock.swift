@@ -18,6 +18,8 @@ struct ToolDock: View {
     /// 輸入中改文字色；回傳 true 代表只改了反白的字。
     let onTextColor: (AnnotationColor) -> Bool
     let onToggleLayers: () -> Void
+    let onPaste: () -> Void
+    let onSwapBase: () -> Void
     let onDiscard: () -> Void
     let onCommit: () -> Void
 
@@ -86,6 +88,18 @@ struct ToolDock: View {
         case .spotlight: PixelText(string: "拖曳框出要打亮的範圍")
         case .mosaic: PixelText(string: "拖曳框出要遮蔽的範圍")
         case .select: PixelText(string: "點選標註即可移動或修改")
+        case .image:
+            Button(action: onSwapBase) {
+                PixelText(string: "交換底圖")
+                    .padding(.horizontal, 3 * pixelUnit)
+                    .frame(height: 11 * pixelUnit)
+                    .background { PixelFrame() }
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("這張變成底圖，原本的底圖連同標註變成子畫面")
+            .accessibilityLabel("交換底圖")
+            PixelText(string: "拖曳角落縮放")
         }
     }
 
@@ -148,6 +162,7 @@ struct ToolDock: View {
             HStack(spacing: pixelUnit) {
                 action("圖層", Self.layersIcon, isProminent: model.showsLayers, onToggleLayers)
                     .accessibilityAddTraits(model.showsLayers ? .isSelected : [])
+                action("貼上暫存截圖", Self.pasteIcon, "⌘V", onPaste).disabled(model.stash == nil)
                 action("復原", Self.undoIcon, "⌘Z", onUndo).disabled(!model.history.canUndo)
                 action("重做", Self.undoIcon.map { String($0.reversed()) }, "⌘⇧Z", onRedo)
                     .disabled(!model.history.canRedo)
@@ -168,7 +183,7 @@ struct ToolDock: View {
 
     private var pens: some View {
         HStack(alignment: .bottom, spacing: 0) {
-            ForEach(AnnotationTool.allCases, id: \.self) { tool in
+            ForEach(AnnotationTool.pens, id: \.self) { tool in
                 pen(tool)
             }
         }
@@ -177,7 +192,7 @@ struct ToolDock: View {
             ZStack {
                 PixelWood().overlay { Self.lamplight }
                 HStack(spacing: 0) {
-                    ForEach(AnnotationTool.allCases, id: \.self) { tool in
+                    ForEach(AnnotationTool.pens, id: \.self) { tool in
                         label(tool).frame(width: Self.slotWidth)
                     }
                 }
@@ -290,6 +305,16 @@ struct ToolDock: View {
         "www...w",
         "..w...w",
         "..wwwww",
+    ]
+    /// 大框裡疊一張小圖。
+    private static let pasteIcon = [
+        "wwwwwww",
+        "w.....w",
+        "w.....w",
+        "w..wwww",
+        "w..wyyw",
+        "w..wyyw",
+        "wwwwwww",
     ]
     private static let undoIcon = [
         "..w....",

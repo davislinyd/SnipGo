@@ -82,6 +82,21 @@ public enum Annotation: Equatable, Sendable {
     /// `at` 是文字左上角；可含換行。`colors` 以外的字用 `style.color`。
     case text(String, at: CGPoint, style: TextStyle, colors: [TextColorRun] = [])
     case mosaic(CGRect)
+    /// 貼上的另一張截圖（子畫面），縮放時維持比例。
+    case image(Backdrop, in: CGRect)
+}
+
+/// 一張截圖與它擷取時的螢幕倍率：交換後的底圖或貼上的子畫面。
+public struct Backdrop: Equatable, Sendable {
+    public var image: CGImage
+    public var unit: CGFloat
+
+    public init(image: CGImage, unit: CGFloat) {
+        self.image = image
+        self.unit = unit
+    }
+
+    public var size: CGSize { CGSize(width: image.width, height: image.height) }
 }
 
 /// 一個標註即一層。陣列順序就是由下到上的繪製順序。
@@ -99,12 +114,13 @@ public struct AnnotationLayer: Equatable, Sendable, Identifiable {
 }
 
 extension [AnnotationLayer] {
-    /// 新標註放在同類與更底層種類的上面：馬賽克在最底，其次聚光燈，其他在最上。回傳位置。
+    /// 新標註放在同類與更底層種類的上面：馬賽克與貼圖在最底，其次聚光燈，其他在最上。回傳位置。
+    /// 貼圖與馬賽克同級，之後畫的馬賽克才能蓋在子畫面上。
     @discardableResult
     public mutating func insert(_ annotation: Annotation) -> Int {
         func rank(_ annotation: Annotation) -> Int {
             switch annotation {
-            case .mosaic: 0
+            case .mosaic, .image: 0
             case .spotlight: 1
             default: 2
             }
@@ -121,29 +137,43 @@ extension [AnnotationLayer] {
     }
 }
 
-/// 每次變更保存整份清單，復原涵蓋新增、移動、改樣式、排序、隱藏與刪除。
+/// 每次變更保存整份清單與底圖，復原涵蓋新增、移動、改樣式、排序、隱藏、刪除與交換底圖。
 public struct AnnotationHistory: Equatable, Sendable {
-    public private(set) var items: [AnnotationLayer]
-    private var past: [[AnnotationLayer]]
-    private var future: [[AnnotationLayer]] = []
+    private struct Snapshot: Equatable, Sendable {
+        var items: [AnnotationLayer]
+        var base: Backdrop?
+    }
 
-    /// 既有的標註可依建立順序逐一復原。
-    public init(items: [AnnotationLayer] = []) {
-        self.items = items
+    private var current: Snapshot
+    private var past: [Snapshot]
+    private var future: [Snapshot] = []
+
+    /// 既有的標註可依建立順序逐一復原；底圖不在其中。
+    public init(items: [AnnotationLayer] = [], base: Backdrop? = nil) {
+        current = Snapshot(items: items, base: base)
         let ids = items.map(\.id).sorted()
         past = ids.indices.map { count in
             let kept = Set(ids.prefix(count))
-            return items.filter { kept.contains($0.id) }
+            return Snapshot(items: items.filter { kept.contains($0.id) }, base: base)
         }
     }
+
+    public var items: [AnnotationLayer] { current.items }
+    /// nil 代表原圖。
+    public var base: Backdrop? { current.base }
 
     public var canUndo: Bool { !past.isEmpty }
     public var canRedo: Bool { !future.isEmpty }
 
     public mutating func apply(_ changed: [AnnotationLayer]) {
-        guard changed != items else { return }
-        past.append(items)
-        items = changed
+        apply(changed, base: base)
+    }
+
+    public mutating func apply(_ changed: [AnnotationLayer], base: Backdrop?) {
+        let next = Snapshot(items: changed, base: base)
+        guard next != current else { return }
+        past.append(current)
+        current = next
         future = []
     }
 
@@ -157,13 +187,13 @@ public struct AnnotationHistory: Equatable, Sendable {
 
     public mutating func undo() {
         guard let previous = past.popLast() else { return }
-        future.append(items)
-        items = previous
+        future.append(current)
+        current = previous
     }
 
     public mutating func redo() {
         guard let next = future.popLast() else { return }
-        past.append(items)
-        items = next
+        past.append(current)
+        current = next
     }
 }

@@ -4,6 +4,10 @@ import SnipGoCore
 
 enum AnnotationTool: CaseIterable {
     case select, arrow, line, rectangle, highlight, spotlight, step, text, mosaic
+    /// 只用於選取中的貼圖，不在筆盒中。
+    case image
+
+    static let pens = allCases.filter { $0 != .image }
 
     var title: String {
         switch self {
@@ -16,13 +20,14 @@ enum AnnotationTool: CaseIterable {
         case .step: "編號章"
         case .text: "文字"
         case .mosaic: "馬賽克"
+        case .image: "圖片"
         }
     }
 
     var hasColor: Bool {
         switch self {
         case .arrow, .line, .rectangle, .highlight, .step, .text: true
-        case .select, .spotlight, .mosaic: false
+        case .select, .spotlight, .mosaic, .image: false
         }
     }
 }
@@ -54,22 +59,42 @@ final class EditorModel {
     var tool = AnnotationTool.arrow { didSet { selection = nil } }
     /// 選取中的圖層在 `items` 中的位置。
     var selection: Int? { didSet { onChange() } }
-    private(set) var history: AnnotationHistory { didSet { status = ""; onChange() } }
+    private(set) var history: AnnotationHistory {
+        didSet {
+            status = ""
+            onChange()
+            if history.base != oldValue.base { onBaseChange() }
+        }
+    }
     /// 拖曳中尚未成為一個復原步驟的內容。
     var draft: [AnnotationLayer]? { didSet { onChange() } }
     private(set) var settings: ToolSettings { didSet { onChange() } }
     var status = ""
     var showsLayers = false
 
+    /// 可貼上的暫存截圖。
+    let stash: Backdrop?
+    /// 這次截圖的原圖。
+    let original: Backdrop
+
     /// 畫布重繪。
     @ObservationIgnored var onChange: () -> Void = {}
+    /// 底圖換了，版面要重排。
+    @ObservationIgnored var onBaseChange: () -> Void = {}
 
-    init(layers: [AnnotationLayer], settings: ToolSettings = [:]) {
-        history = AnnotationHistory(items: layers)
+    init(
+        original: Backdrop, base: Backdrop? = nil, layers: [AnnotationLayer], stash: Backdrop? = nil,
+        settings: ToolSettings = [:]
+    ) {
+        self.original = original
+        history = AnnotationHistory(items: layers, base: base)
+        self.stash = stash
         self.settings = settings
     }
 
     var items: [AnnotationLayer] { draft ?? history.items }
+    /// 目前的底圖。
+    var canvas: Backdrop { history.base ?? original }
 
     var selected: Annotation? {
         selection.flatMap { items.indices.contains($0) ? items[$0].annotation : nil }
@@ -116,6 +141,33 @@ final class EditorModel {
     func apply(_ layers: [AnnotationLayer]) {
         draft = nil
         history.apply(layers)
+    }
+
+    /// 貼上暫存截圖，中心在 `center`（底圖像素）。
+    func paste(at center: CGPoint) {
+        guard let stash else { return }
+        let rect = Geometry.pasteRect(stash.size, unit: stash.unit, onto: canvas.size, unit: canvas.unit, center: center)
+        add(.image(stash, in: rect))
+    }
+
+    /// 選取中的貼圖變成底圖；原本的底圖連同其他圖層合成一張，成為新的子畫面，位置依原子畫面的相對位置。
+    func swapBase() {
+        guard let selection, case .image(let picture, let rect) = selected else { return }
+        let old = canvas
+        var others = items
+        others.remove(at: selection)
+        guard let flattened = others.isEmpty ? old.image : Renderer.annotated(old.image, others, unit: old.unit)
+        else { return }
+        let center = CGPoint(
+            x: rect.midX / old.size.width * picture.size.width, y: rect.midY / old.size.height * picture.size.height)
+        let inset = Backdrop(image: flattened, unit: old.unit)
+        var layers: [AnnotationLayer] = []
+        layers.insert(.image(
+            inset, in: Geometry.pasteRect(inset.size, unit: inset.unit, onto: picture.size, unit: picture.unit, center: center)))
+        self.selection = nil
+        draft = nil
+        history.apply(layers, base: picture)
+        self.selection = 0
     }
 
     func removeSelected() {
@@ -176,6 +228,7 @@ extension Annotation {
         case .step: .step
         case .text: .text
         case .mosaic: .mosaic
+        case .image: .image
         }
     }
 
@@ -199,7 +252,7 @@ extension Annotation {
             result.alignment = style.alignment
             result.hasBackground = style.hasBackground
             result.hasBorder = style.hasBorder
-        case .spotlight, .mosaic:
+        case .spotlight, .mosaic, .image:
             break
         }
         return result
@@ -215,7 +268,7 @@ extension Annotation {
         // 整段改色時局部顏色一併清除。
         case .text(let string, let origin, let old, let colors):
             .text(string, at: origin, style: style.text, colors: old.color == style.color ? colors : [])
-        case .spotlight, .mosaic: self
+        case .spotlight, .mosaic, .image: self
         }
     }
 }

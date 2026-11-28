@@ -16,6 +16,8 @@ final class CaptureCoordinator {
     private let editor = EditorController()
     private let textEditor = TextEditorController()
     private let clipboard = ClipboardWriter()
+    /// 暫存的截圖（含標註），可在標註時貼上當子畫面。只留一張，新的取代舊的。
+    private var stash: Backdrop?
 
     func start() {
         register(kVK_ANSI_2, name: "⌘⇧2") { [weak self] in self?.captureSelection() }
@@ -129,7 +131,15 @@ final class CaptureCoordinator {
         speedDial.show(
             session,
             onAnnotate: { [weak self] in self?.annotate(session) },
-            onEditText: { [weak self] in self?.editText(session) })
+            onEditText: { [weak self] in self?.editText(session) },
+            onStash: { [weak self] in self?.stash(session) })
+    }
+
+    private func stash(_ session: CaptureSession) {
+        Task {
+            guard let image = await session.flattened() else { return }
+            stash = image
+        }
     }
 
     private func editText(_ session: CaptureSession) {
@@ -141,7 +151,7 @@ final class CaptureCoordinator {
     /// 標註完成後面板重新出現，供存檔、改格式或辨識已遮蔽的影像。
     private func annotate(_ session: CaptureSession) {
         speedDial.dismiss()
-        editor.show(session) { [weak self] in self?.showSpeedDial(session) }
+        editor.show(session, stash: stash) { [weak self] in self?.showSpeedDial(session) }
     }
 
     private func fail(_ error: Error) {

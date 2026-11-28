@@ -9,6 +9,8 @@ struct SpeedDialView: View {
     let session: CaptureSession
     let onAnnotate: () -> Void
     let onEditText: () -> Void
+    /// 暫存含標註的結果，供貼到下一張截圖。
+    let onStash: () -> Void
     let onClose: () -> Void
 
     var body: some View {
@@ -39,6 +41,7 @@ struct SpeedDialView: View {
                 ActionButton("存檔", systemImage: "square.and.arrow.down", shortcut: "⌥S") { session.save() }
                 ActionButton("標註", systemImage: "pencil.tip.crop.circle", shortcut: "⌥A", action: onAnnotate)
                 ActionButton("OCR", systemImage: "text.viewfinder", shortcut: "⌥O") { session.recognizeText() }
+                ActionButton("暫存", systemImage: "rectangle.on.rectangle", shortcut: "⌥K", action: onStash)
             }
         }
         .padding(12)
@@ -56,8 +59,8 @@ struct SpeedDialView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(
-                        maxWidth: CGFloat(thumbnail.width) / session.screenScale,
-                        maxHeight: CGFloat(thumbnail.height) / session.screenScale)
+                        maxWidth: CGFloat(thumbnail.width) / session.unit,
+                        maxHeight: CGFloat(thumbnail.height) / session.unit)
                     .clipShape(.rect(cornerRadius: 6))
                     .padding(6)
             }

@@ -20,4 +20,11 @@ extension Renderer {
     ) async -> CGImage? {
         thumbnail(original, layers, unit: unit, fitting: limit)
     }
+
+    @concurrent
+    nonisolated static func annotatedInBackground(
+        _ original: CGImage, _ layers: [AnnotationLayer], unit: CGFloat
+    ) async -> CGImage? {
+        layers.isEmpty ? original : annotated(original, layers, unit: unit)
+    }
 }
