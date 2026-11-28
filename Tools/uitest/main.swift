@@ -1697,13 +1697,22 @@ func testGroupMove() {
     canvas.stroke((300, 250), (300, 300), flags: .maskCommand)
     check("移動群組：沒有多出標註", rows(3) == grouped && rowValue(4) == "-", "\(rows(4))")
     if frontmostIsSnip() { screenshot(canvas.frame, "group-move.png") }
+    // 群組已選取時再點一下成員：單獨選取，改色與拖曳只作用在它。
+    canvas.tapPixel(700, 300)
+    tap("綠色")
+    canvas.stroke((700, 300), (700, 450))
+    check("再點成員單獨選取、仍在群組", rows(3) == grouped && rowValue(4) == "-", "\(rows(4))")
+    if frontmostIsSnip() { screenshot(canvas.frame, "group-member.png") }
     guard let out = commitEditor() else { check("移動群組：輸出", false); return }
     save(out.image, "group-move-out.png")
-    // 共位移 (+100, +150)：框線 1 在 x 300…500、框線 2 在 x 700…900，y 250…350。
+    // 共位移 (+100, +150)：框線 1 在 x 300…500、y 250…350；框線 2 單獨再下移 150，在 y 400…500。
     check("四種方式累計整組位移",
-          isRedInk(pixel(out.image, 300, 300)) && isRedInk(pixel(out.image, 500, 300))
-          && isRedInk(pixel(out.image, 700, 300)) && isRedInk(pixel(out.image, 900, 300)),
-          "\(pixel(out.image, 300, 300)) \(pixel(out.image, 700, 300))")
+          isRedInk(pixel(out.image, 300, 300)) && isRedInk(pixel(out.image, 500, 300)),
+          "\(pixel(out.image, 300, 300)) \(pixel(out.image, 500, 300))")
+    check("單獨選取的成員改色、單獨移動",
+          isGreenInk(pixel(out.image, 700, 450)) && isGreenInk(pixel(out.image, 900, 450))
+          && isPaper(pixel(out.image, 700, 300)),
+          "\(pixel(out.image, 700, 450)) \(pixel(out.image, 700, 300))")
     check("原位置與拖曳路徑沒有殘留",
           isPaper(pixel(out.image, 200, 150)) && isPaper(pixel(out.image, 600, 150))
           && isPaper(pixel(out.image, 250, 200)) && isPaper(pixel(out.image, 300, 225)),

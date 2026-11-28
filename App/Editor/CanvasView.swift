@@ -32,6 +32,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var editingIndex: Int?
     /// Shift＋按下的標註：放開時沒有拖曳就加入或移出群組。
     private var shiftHit: Int?
+    /// 群組已選取時按下的成員：放開時沒有拖曳就單獨選取它。
+    private var memberHit: Int?
 
     init(model: EditorModel) {
         self.model = model
@@ -176,6 +178,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         isDragging = false
         drag = .none
         shiftHit = nil
+        memberHit = nil
 
         if event.clickCount == 2, handleDoubleClick(at: point) { return }
         if event.modifierFlags.contains(.command), beginMove(at: point) { return }
@@ -217,6 +220,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
         if let group = model.selectedGroup, groupHit(group, at: target) {
             drag = .moveGroup(group)
+            memberHit = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: true)
+                .flatMap { model.items[$0].group == group ? $0 : nil }
             return
         }
         let hit = model.items.topmost(
@@ -256,6 +261,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             isDragging = false
             strokePoints = []
             shiftHit = nil
+            memberHit = nil
         }
         let point = convert(event.locationInWindow, from: nil)
         if isDragging {
@@ -273,6 +279,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             model.add(created, selecting: created.tool != .highlight)
         } else if let shiftHit {
             model.toggleInGroup(shiftHit)
+        } else if let memberHit {
+            model.selection = memberHit
         } else if case .create(let hit) = drag {
             click(at: imagePoint(point), hit: hit)
         }
