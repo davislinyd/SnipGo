@@ -662,6 +662,57 @@ func testDialLifetime() {
     }
 }
 
+/// 面板顯示期間的 ⌥ 快捷鍵；面板關閉後失效。
+func testDialKeys() {
+    requireFront()
+    guard captureRegion(regionStart, regionEnd) != nil, dialRect != nil else { check("面板出現", false); return }
+    let option: CGEventFlags = .maskAlternate
+    func apply(_ name: String, _ code: CGKeyCode, type: String, width: Int, height: Int) {
+        let count = changeCount()
+        key(code, option)
+        let c = clipboard(after: count, type: type)
+        check("\(name) → \(type) \(width)x\(height)", c.map { $0.image.width == width && $0.image.height == height } ?? false && frontmostIsMe(),
+              c.map { "\($0.image.width)x\($0.image.height)" } ?? "剪貼簿未更新")
+    }
+    apply("⌥3", 20, type: "public.png", width: 200, height: 120)
+    apply("⌥2", 19, type: "public.png", width: 300, height: 180)
+    apply("⌥J", 38, type: "public.jpeg", width: 300, height: 180)
+    apply("⌥P", 35, type: "public.png", width: 300, height: 180)
+    apply("⌥1", 18, type: "public.png", width: 400, height: 240)
+
+    let before = Set(savedFiles())
+    key(1, option)
+    check("⌥S 存檔", waitFor(2000) { Set(savedFiles()).count == before.count + 1 } != nil && frontmostIsMe())
+
+    key(13, option)
+    check("⌥W 關閉面板", waitFor(1000) { dialRect == nil } != nil)
+    func inert(_ label: String) {
+        let count = changeCount(), files = savedFiles()
+        key(20, option); key(1, option); key(0, option); pause(600)
+        check("\(label)後快捷鍵失效", changeCount() == count && savedFiles() == files && dialRect == nil && editorRect == nil && frontmostIsMe())
+    }
+    inert("⌥W 關閉")
+
+    if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
+        press("關閉")
+        _ = waitFor(1000) { dialRect == nil }
+        inert("關閉鈕")
+    } else { check("關閉鈕截圖", false) }
+
+    if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
+        key(0, option)
+        let opened = waitFor(3000) { editorRect != nil && frontmostIsSnip() } != nil
+        check("⌥A 開啟標註", opened && dialRect == nil)
+        if opened {
+            pause(400)
+            shortcut(13, .maskCommand)
+            _ = waitFor(2000) { editorRect == nil && frontmostIsMe() }
+            pause(400)
+            inert("放棄標註")
+        }
+    } else { check("⌥A 截圖", false) }
+}
+
 // MARK: - OCR
 
 final class TextView: NSView {
@@ -2039,7 +2090,7 @@ func run() {
         ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
         ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers),
-        ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime),
+        ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("space", testFullScreenSpace),
         ("latency", testLatency),
     ]

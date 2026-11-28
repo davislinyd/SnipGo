@@ -17,10 +17,11 @@ struct SpeedDialView: View {
             StatusRow(status: session.status, onEditText: session.recognizedText == nil ? nil : onEditText)
             HStack {
                 SegmentGroup {
-                    ForEach(OutputScale.allCases, id: \.self) { scale in
+                    ForEach(Array(OutputScale.allCases.enumerated()), id: \.element) { index, scale in
                         OptionButton("\(scale.rawValue)%", isSelected: session.recipe.scale == scale) {
                             session.select(scale)
                         }
+                        .help("⌥\(index + 1)")
                     }
                 }
                 Spacer(minLength: 0)
@@ -29,14 +30,15 @@ struct SpeedDialView: View {
                         OptionButton(format.fileExtension.uppercased(), isSelected: session.recipe.format == format) {
                             session.select(format)
                         }
+                        .help(format == .png ? "⌥P" : "⌥J")
                     }
                 }
             }
             Divider()
             HStack(spacing: 6) {
-                ActionButton("存檔", systemImage: "square.and.arrow.down") { session.save() }
-                ActionButton("標註", systemImage: "pencil.tip.crop.circle", action: onAnnotate)
-                ActionButton("OCR", systemImage: "text.viewfinder") { session.recognizeText() }
+                ActionButton("存檔", systemImage: "square.and.arrow.down", shortcut: "⌥S") { session.save() }
+                ActionButton("標註", systemImage: "pencil.tip.crop.circle", shortcut: "⌥A", action: onAnnotate)
+                ActionButton("OCR", systemImage: "text.viewfinder", shortcut: "⌥O") { session.recognizeText() }
             }
         }
         .padding(12)
@@ -71,6 +73,7 @@ struct SpeedDialView: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("關閉")
+            .help("⌥W")
             .padding(6)
         }
     }
@@ -98,6 +101,7 @@ private struct StatusRow: View {
             if let onEditText {
                 OptionButton("編輯文字", action: onEditText)
                     .background(.quaternary, in: .capsule)
+                    .help("⌥E")
             }
         }
         .frame(maxWidth: .infinity)
@@ -147,12 +151,14 @@ private struct OptionButton: View {
 private struct ActionButton: View {
     private let title: String
     private let systemImage: String
+    private let shortcut: String
     private let action: () -> Void
     @State private var isHovering = false
 
-    init(_ title: String, systemImage: String, action: @escaping () -> Void) {
+    init(_ title: String, systemImage: String, shortcut: String, action: @escaping () -> Void) {
         self.title = title
         self.systemImage = systemImage
+        self.shortcut = shortcut
         self.action = action
     }
 
@@ -163,6 +169,7 @@ private struct ActionButton: View {
                     .font(.system(size: 18, weight: .medium))
                     .frame(height: 22)
                 Text(title).font(.system(size: 11))
+                Text(shortcut).font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)

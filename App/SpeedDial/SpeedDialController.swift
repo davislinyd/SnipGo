@@ -1,8 +1,9 @@
 import AppKit
+import Carbon.HIToolbox
 import SnipGoCore
 import SwiftUI
 
-/// 螢幕右下角的浮動面板，不搶焦點，只用滑鼠操作。
+/// 螢幕右下角的浮動面板，不搶焦點；以滑鼠或顯示期間暫時註冊的 ⌥ 全域快捷鍵操作。
 final class SpeedDialController {
     private static let lifetime = Duration.seconds(6)
     private static let margin: CGFloat = 16
@@ -12,6 +13,12 @@ final class SpeedDialController {
     /// 淡出中的面板仍在畫面上，下一次擷取要一併排除。
     private var fading: [NSPanel] = []
     private var countdown: Task<Void, Never>?
+    private let hotKeys: HotKeyCenter
+    private var keyIDs: [UInt32] = []
+
+    init(hotKeys: HotKeyCenter) {
+        self.hotKeys = hotKeys
+    }
 
     func show(_ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void) {
         dismiss()
@@ -33,11 +40,13 @@ final class SpeedDialController {
         self.panel = panel
         present(panel, size: size)
         startCountdown(for: panel, session: session)
+        registerKeys(session, onAnnotate: onAnnotate, onEditText: onEditText)
     }
 
     /// 立即移除所有面板，回傳視窗編號供下一次擷取排除。
     @discardableResult
     func dismiss() -> Set<CGWindowID> {
+        unregisterKeys()
         countdown?.cancel()
         countdown = nil
         let panels = fading + [panel].compactMap { $0 }
@@ -50,6 +59,7 @@ final class SpeedDialController {
 
     /// 逾時或按關閉鈕：淡出。
     private func close() {
+        unregisterKeys()
         countdown?.cancel()
         countdown = nil
         guard let panel else { return }
@@ -65,6 +75,36 @@ final class SpeedDialController {
                 self?.fading.removeAll { $0 === panel }
             }
         }
+    }
+
+    /// 面板不會成為 key，收不到一般按鍵，只能暫時註冊全域快捷鍵；面板關閉時立即解除。
+    private func registerKeys(
+        _ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void
+    ) {
+        let keys: [(Int, () -> Void)] = [
+            (kVK_ANSI_S, { session.save() }),
+            (kVK_ANSI_A, onAnnotate),
+            (kVK_ANSI_O, { session.recognizeText() }),
+            (kVK_ANSI_1, { session.select(.full) }),
+            (kVK_ANSI_2, { session.select(.threeQuarters) }),
+            (kVK_ANSI_3, { session.select(.half) }),
+            (kVK_ANSI_P, { session.select(.png) }),
+            (kVK_ANSI_J, { session.select(.jpeg) }),
+            (kVK_ANSI_E, { if session.recognizedText != nil { onEditText() } }),
+            (kVK_ANSI_W, { [weak self] in self?.close() }),
+        ]
+        for (keyCode, action) in keys {
+            if let id = hotKeys.register(keyCode: keyCode, modifiers: optionKey, action: action) {
+                keyIDs.append(id)
+            } else {
+                Log.app.error("speed dial hot key \(keyCode, privacy: .public) registration failed")
+            }
+        }
+    }
+
+    private func unregisterKeys() {
+        keyIDs.forEach(hotKeys.unregister)
+        keyIDs = []
     }
 
     private func present(_ panel: NSPanel, size: CGSize) {

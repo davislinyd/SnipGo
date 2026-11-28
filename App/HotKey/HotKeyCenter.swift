@@ -1,20 +1,31 @@
 import Carbon.HIToolbox
 
-/// Carbon 全域快捷鍵：公開 API，不需要輔助使用權限。生命週期與 App 相同，不提供解除註冊。
+/// Carbon 全域快捷鍵：公開 API，不需要輔助使用權限。全 App 共用一個實例，只安裝一個事件 handler。
 final class HotKeyCenter {
     private var actions: [UInt32: () -> Void] = [:]
+    private var references: [UInt32: EventHotKeyRef] = [:]
+    private var nextID: UInt32 = 1
     private var isHandlerInstalled = false
 
-    func register(keyCode: Int, modifiers: Int, action: @escaping () -> Void) -> Bool {
-        guard installHandler() else { return false }
-        let id = UInt32(actions.count + 1)
+    /// 回傳供 `unregister` 使用的編號；失敗（例如已被其他 App 佔用）回傳 nil。
+    func register(keyCode: Int, modifiers: Int, action: @escaping () -> Void) -> UInt32? {
+        guard installHandler() else { return nil }
+        let id = nextID
+        nextID += 1
         var reference: EventHotKeyRef?
         let status = RegisterEventHotKey(
             UInt32(keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x534E_4750, id: id),
             GetApplicationEventTarget(), 0, &reference)
-        guard status == noErr else { return false }
+        guard status == noErr, let reference else { return nil }
         actions[id] = action
-        return true
+        references[id] = reference
+        return id
+    }
+
+    func unregister(_ id: UInt32) {
+        guard let reference = references.removeValue(forKey: id) else { return }
+        UnregisterEventHotKey(reference)
+        actions[id] = nil
     }
 
     private func installHandler() -> Bool {

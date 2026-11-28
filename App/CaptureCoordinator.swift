@@ -12,7 +12,7 @@ final class CaptureCoordinator {
     private var isCapturing = false
     private let hotKeys = HotKeyCenter()
     private let overlay = SelectionOverlayController()
-    private let speedDial = SpeedDialController()
+    @ObservationIgnored private lazy var speedDial = SpeedDialController(hotKeys: hotKeys)
     private let editor = EditorController()
     private let textEditor = TextEditorController()
     private let clipboard = ClipboardWriter()
@@ -150,7 +150,7 @@ final class CaptureCoordinator {
     }
 
     private func register(_ keyCode: Int, name: String, action: @escaping () -> Void) {
-        if !hotKeys.register(keyCode: keyCode, modifiers: cmdKey | shiftKey, action: action) {
+        if hotKeys.register(keyCode: keyCode, modifiers: cmdKey | shiftKey, action: action) == nil {
             hotKeyErrors.append("快捷鍵 \(name) 註冊失敗")
         }
     }
