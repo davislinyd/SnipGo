@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 像素畫的基本單位（point）。1x 與 2x 螢幕上都是整數倍裝置像素。
-nonisolated let pixelUnit: CGFloat = 3
+nonisolated let pixelUnit: CGFloat = 2
 
 /// 以字元描述的像素圖；`.` 為透明，其餘依調色盤上色。
 struct PixelSprite: View {
@@ -120,7 +120,7 @@ struct PixelText: View {
 nonisolated struct PixelRectShape: Shape {
     /// 切掉的角落格數。
     var notch = 2
-    var unit: CGFloat = 3
+    var unit = pixelUnit
 
     func path(in rect: CGRect) -> Path {
         var path = Path()

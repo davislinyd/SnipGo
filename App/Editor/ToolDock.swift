@@ -4,7 +4,8 @@ import SwiftUI
 
 /// 選項視窗加像素筆盒。大小固定，切換工具時版面不跳動。
 struct ToolDock: View {
-    private static let slotWidth: CGFloat = 26 * pixelUnit
+    /// 需容得下「▶」加三個中文字（文字不隨像素格縮放）。
+    private static let slotWidth: CGFloat = 35 * pixelUnit
     /// 選取的道具升起的高度。
     private static let lift: CGFloat = 6 * pixelUnit
     private static let lipHeight: CGFloat = 12 * pixelUnit
@@ -360,7 +361,7 @@ private struct PixelSlider: View {
             .accessibilityLabel(title)
             .accessibilityValue("\(Int(value))")
             PixelText(string: "\(Int(value))")
-                .frame(width: 8 * pixelUnit, alignment: .leading)
+                .frame(width: 12 * pixelUnit, alignment: .leading)
                 .accessibilityHidden(true)
         }
     }
@@ -434,9 +435,10 @@ private struct Glow: View {
 
     var body: some View {
         Ellipse()
-            .fill(RadialGradient(colors: [color.opacity(0.75), .clear], center: .center, startRadius: 0, endRadius: 46))
-            .frame(width: 92, height: 120)
-            .offset(y: -18)
+            .fill(RadialGradient(
+                colors: [color.opacity(0.75), .clear], center: .center, startRadius: 0, endRadius: 15 * pixelUnit))
+            .frame(width: 30 * pixelUnit, height: 40 * pixelUnit)
+            .offset(y: -6 * pixelUnit)
             .blendMode(.plusLighter)
             .allowsHitTesting(false)
     }

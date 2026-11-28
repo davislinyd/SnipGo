@@ -6,7 +6,7 @@ struct LayerPanel: View {
     private static let rowHeight = 12 * pixelUnit
     private static let visibleRows = 8
     /// 固定大小，超過的列用捲動。
-    static let size = CGSize(width: 84 * pixelUnit, height: CGFloat(visibleRows) * rowHeight + 24 * pixelUnit)
+    static let size = CGSize(width: 96 * pixelUnit, height: CGFloat(visibleRows) * rowHeight + 24 * pixelUnit)
 
     private struct Drag {
         let id: Int
