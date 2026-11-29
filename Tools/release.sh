@@ -79,4 +79,4 @@ cat > "$OUT/appcast.xml" <<EOF
 </rss>
 EOF
 xmllint --noout "$OUT/appcast.xml"
-echo "完成：$DMG、$OUT/appcast.xml"
+echo "完成：${DMG}、${OUT}/appcast.xml"
