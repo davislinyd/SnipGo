@@ -131,6 +131,19 @@ func dragPointer(_ from: CGPoint, _ to: CGPoint, flags: CGEventFlags = [], butto
     }
     mouse(right ? .rightMouseUp : .leftMouseUp, to, button, flags: flags); pause(150)
 }
+/// 模擬 trackpad 兩指往右滑 `distance` pt（帶 phase 的連續捲動）。
+func swipe(_ distance: Int) {
+    let natural = UserDefaults(suiteName: ".GlobalPreferences")?.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
+    let steps = 8
+    for (phase, dx) in [(1, 0)] + Array(repeating: (2, distance / steps), count: steps) + [(4, 0)] {
+        let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 0,
+                        wheel2: Int32(natural ? dx : -dx), wheel3: 0)!
+        e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+        e.post(tap: .cghidEventTap)
+        pause(16)
+    }
+}
 let parking = CGPoint(x: 80, y: H - 80)
 func park() { mouse(.mouseMoved, parking); pause(80) }
 func windowRects(pid: pid_t, layer: Int) -> [CGRect] {
@@ -717,6 +730,28 @@ func testDialLifetime() {
     if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
         press("關閉")
         check("關閉鈕", waitFor(1000) { dialRect == nil } != nil)
+    }
+    if captureRegion(regionStart, regionEnd) != nil, let r = dialRect {
+        let from = CGPoint(x: r.midX, y: r.midY)
+        dragPointer(from, CGPoint(x: from.x + 20, y: from.y), button: .right)
+        pause(300)
+        check("右鍵小幅右拖：面板彈回", dialRect.map(isAtBottomRight) ?? false, "\(dialRect.map { "\($0)" } ?? "nil")")
+        dragPointer(from, CGPoint(x: from.x + 120, y: from.y), button: .right)
+        check("右鍵往右拖關閉", waitFor(1000) { dialRect == nil } != nil)
+        park()
+    } else { check("右鍵拖曳截圖", false) }
+    for (label, distance, closes) in [("兩指小幅右滑：面板彈回", 20, false), ("兩指往右滑關閉", 120, true)] {
+        if captureRegion(regionStart, regionEnd) != nil, let r = dialRect {
+            mouse(.mouseMoved, CGPoint(x: r.midX, y: r.midY)); pause(100)
+            swipe(distance)
+            if closes { check(label, waitFor(1000) { dialRect == nil } != nil) } else {
+                pause(300)
+                check(label, dialRect.map(isAtBottomRight) ?? false, "\(dialRect.map { "\($0)" } ?? "nil")")
+                press("關閉")
+                _ = waitFor(1000) { dialRect == nil }
+            }
+            park()
+        } else { check("\(label)截圖", false) }
     }
     if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
         check("開始新截圖時面板關閉", openOverlay() != nil && waitFor(500) { dialRect == nil } != nil)

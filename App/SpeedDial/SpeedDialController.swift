@@ -34,6 +34,7 @@ final class SpeedDialController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.animationBehavior = .none
+        panel.onSwipeAway = { [weak self] in self?.close() }
 
         let content = FirstMouseHostingView(rootView: SpeedDialView(
             session: session, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash,
@@ -112,9 +113,10 @@ final class SpeedDialController {
         keyIDs = []
     }
 
-    private func present(_ panel: NSPanel, size: CGSize) {
+    private func present(_ panel: SpeedDialPanel, size: CGSize) {
         guard let screen = NSScreen.underMouse else { return }
         let origin = Geometry.cornerOrigin(size: size, in: screen.visibleFrame, margin: Self.margin)
+        panel.restingOrigin = origin
         let target = NSRect(origin: origin, size: size)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(target, display: true)
@@ -150,8 +152,58 @@ final class SpeedDialController {
     }
 }
 
+/// 右鍵往右拖或 trackpad 兩指往右滑：面板跟著移動，放開時超過門檻就關閉，否則彈回。
 private final class SpeedDialPanel: NSPanel {
+    private static let swipeThreshold: CGFloat = 60
+
+    var restingOrigin = NSPoint.zero
+    var onSwipeAway: (() -> Void)?
+    private var dragStartX: CGFloat?
+    private var swipeOffset: CGFloat = 0
+
     override var canBecomeKey: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .rightMouseDown:
+            dragStartX = NSEvent.mouseLocation.x
+        case .rightMouseDragged:
+            guard let dragStartX else { return }
+            follow(NSEvent.mouseLocation.x - dragStartX)
+        case .rightMouseUp:
+            guard dragStartX != nil else { return }
+            dragStartX = nil
+            release()
+        case .scrollWheel where !event.phase.isEmpty:
+            if event.phase.contains(.began) { swipeOffset = 0 }
+            if event.phase.contains(.changed) {
+                // 以手指方向為準，不受「自然捲動」設定影響。
+                follow(swipeOffset + (event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX))
+            }
+            if !event.phase.isDisjoint(with: [.ended, .cancelled]) { release() }
+        default:
+            super.sendEvent(event)
+        }
+    }
+
+    private func follow(_ offset: CGFloat) {
+        swipeOffset = max(0, offset)
+        setFrameOrigin(NSPoint(x: restingOrigin.x + swipeOffset, y: restingOrigin.y))
+    }
+
+    private func release() {
+        defer { swipeOffset = 0 }
+        if swipeOffset >= Self.swipeThreshold {
+            onSwipeAway?()
+            return
+        }
+        let target = NSRect(origin: restingOrigin, size: frame.size)
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return setFrame(target, display: true) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            animator().setFrame(target, display: true)
+        }
+    }
 }
 
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
