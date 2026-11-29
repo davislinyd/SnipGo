@@ -14,7 +14,7 @@
 
 - macOS 26 以上
 - Xcode、[XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- Apple Development 簽章身分（固定身分才能讓螢幕錄製權限在重新建置後保留）
+- Apple Development 簽章身分（固定身分才能讓螢幕錄製權限在重新建置後保留）；同一台 Mac 也裝官方發版時，在 `Signing.local.xcconfig` 加 `CODE_SIGN_IDENTITY = Developer ID Application`，否則兩種簽章會互相蓋掉權限
 
 ## 建置與安裝
 

@@ -132,12 +132,12 @@ func dragPointer(_ from: CGPoint, _ to: CGPoint, flags: CGEventFlags = [], butto
     mouse(right ? .rightMouseUp : .leftMouseUp, to, button, flags: flags); pause(150)
 }
 /// 模擬 trackpad 兩指往右滑 `distance` pt（帶 phase 的連續捲動）。
+/// 合成事件沒有「自然捲動」反向旗標，等同傳統捲動方向：手指往右時 deltaX 為負。
 func swipe(_ distance: Int) {
-    let natural = UserDefaults(suiteName: ".GlobalPreferences")?.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
     let steps = 8
     for (phase, dx) in [(1, 0)] + Array(repeating: (2, distance / steps), count: steps) + [(4, 0)] {
         let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 0,
-                        wheel2: Int32(natural ? dx : -dx), wheel3: 0)!
+                        wheel2: Int32(-dx), wheel3: 0)!
         e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
         e.post(tap: .cghidEventTap)
