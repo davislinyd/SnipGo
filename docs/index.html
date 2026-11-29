@@ -9,6 +9,7 @@
 <meta property="og:description" content="截圖，直接進剪貼簿。Screenshot, straight to the clipboard.">
 <meta property="og:image" content="https://davislinyd.github.io/SnipGo/assets/hero.webp">
 <link rel="icon" href="assets/favicon.png">
+<script>try{var t=localStorage.getItem('snipgo-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 @font-face{font-family:"Cubic 11";src:url("assets/fonts/Cubic_11-subset.woff2") format("woff2");font-display:swap}
 :root{
@@ -17,14 +18,17 @@
   --wood:#8a5a2b;--shadow:0 20px 50px rgba(20,24,60,.14);
   --pixel:"Cubic 11",ui-monospace,monospace;
   --sans:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Helvetica Neue",sans-serif;
+  color-scheme:light;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#111320;--bg2:#1a1d2e;--ink:#eceef6;--mute:#a3a8bd;--line:#2b2f45;
   --accent:#7d8cff;--accent-ink:#0d0f1a;--shadow:0 20px 50px rgba(0,0,0,.45);
+  color-scheme:dark;
 }}
 :root[data-theme="dark"]{
   --bg:#111320;--bg2:#1a1d2e;--ink:#eceef6;--mute:#a3a8bd;--line:#2b2f45;
   --accent:#7d8cff;--accent-ink:#0d0f1a;--shadow:0 20px 50px rgba(0,0,0,.45);
+  color-scheme:dark;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -47,6 +51,9 @@ nav.links a:hover{color:var(--ink)}
 .lang{display:flex;border:2px solid var(--ink);border-radius:0;font:13px var(--pixel)}
 .lang button{all:unset;cursor:pointer;padding:3px 10px;color:var(--ink)}
 .lang button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.theme{all:unset;cursor:pointer;display:flex;padding:3px 7px;border:2px solid var(--ink);color:var(--ink)}
+.theme svg{width:16px;height:16px;shape-rendering:crispEdges}
+.theme[aria-pressed="true"] .moon,.theme[aria-pressed="false"] .sun{display:none}
 
 /* Hero */
 .hero{padding:72px 0 40px;text-align:center}
@@ -141,6 +148,10 @@ footer{padding:40px 0 60px;color:var(--mute);font-size:14px;text-align:center;bo
       <button type="button" data-set="zh" aria-pressed="true">中</button>
       <button type="button" data-set="en" aria-pressed="false">EN</button>
     </div>
+    <button type="button" class="theme" aria-pressed="false" aria-label="Dark mode">
+      <svg class="moon" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true"><path d="M2 0h3v1H2zM1 1h3v1H1zM0 2h3v3H0zM0 5h4v1H0zM7 5h1v1H7zM1 6h7v1H1zM2 7h5v1H2z"/></svg>
+      <svg class="sun" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true"><path d="M3 2h2v4H3zM2 3h4v2H2zM3 0h2v1H3zM3 7h2v1H3zM0 3h1v2H0zM7 3h1v2H7zM1 1h1v1H1zM6 1h1v1H6zM1 6h1v1H1zM6 6h1v1H6z"/></svg>
+    </button>
   </div>
 </header>
 
@@ -394,6 +405,27 @@ ditto build/Build/Products/Release/SnipGo.app /Applications/SnipGo.app</pre>
       try { localStorage.setItem('snipgo-lang', b.dataset.set); } catch (e) {}
     });
   });
+
+  // 選到與系統相同的主題時清除覆寫，之後繼續跟隨系統
+  var mq = matchMedia('(prefers-color-scheme: dark)');
+  var themeBtn = document.querySelector('.theme');
+  function theme() { return root.dataset.theme || (mq.matches ? 'dark' : 'light'); }
+  function syncTheme() { themeBtn.setAttribute('aria-pressed', String(theme() === 'dark')); }
+  themeBtn.addEventListener('click', function () {
+    var next = theme() === 'dark' ? 'light' : 'dark';
+    try {
+      if (next === (mq.matches ? 'dark' : 'light')) {
+        delete root.dataset.theme;
+        localStorage.removeItem('snipgo-theme');
+      } else {
+        root.dataset.theme = next;
+        localStorage.setItem('snipgo-theme', next);
+      }
+    } catch (e) { root.dataset.theme = next; }
+    syncTheme();
+  });
+  mq.addEventListener('change', syncTheme);
+  syncTheme();
 })();
 </script>
 </body>
