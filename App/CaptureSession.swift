@@ -60,7 +60,9 @@ final class CaptureSession {
         guard let encoded = try await clipboard.write(original, recipe: recipe, screenScale: screenScale)
         else { return nil }
         let format = recipe.format.fileExtension.uppercased()
-        status = SessionStatus(kind: .success, message: String(localized: "已複製 \(format) \(encoded.width) × \(encoded.height)"))
+        // 尺寸先組成字串，整數插值會被在地化加上千分位。
+        let size = "\(encoded.width) × \(encoded.height)"
+        status = SessionStatus(kind: .success, message: String(localized: "已複製 \(format) \(size)"))
         return encoded
     }
 
@@ -97,7 +99,8 @@ final class CaptureSession {
             report(String(localized: "暫存失敗"))
             return nil
         }
-        status = SessionStatus(kind: .success, message: String(localized: "已暫存 \(image.width) × \(image.height)"))
+        let size = "\(image.width) × \(image.height)"
+        status = SessionStatus(kind: .success, message: String(localized: "已暫存 \(size)"))
         return Backdrop(image: image, unit: unit)
     }
 

@@ -481,34 +481,34 @@
         }
       }
     },
-    "已暫存 %lld × %lld" : {
+    "已暫存 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stashed %1$lld × %2$lld"
+            "value" : "Stashed %@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已暫存 %lld × %lld"
+            "value" : "已暫存 %@"
           }
         }
       }
     },
-    "已複製 %@ %lld × %lld" : {
+    "已複製 %@ %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copied %1$@ %2$lld × %3$lld"
+            "value" : "Copied %1$@ %2$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已複製 %@ %lld × %lld"
+            "value" : "已複製 %@ %@"
           }
         }
       }
