@@ -18,7 +18,7 @@ enum FileSaver {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.directoryURL = folder
-        panel.prompt = "選擇"
+        panel.prompt = String(localized: "選擇")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         UserDefaults.standard.set(url.path(percentEncoded: false), forKey: folderKey)
     }

@@ -24,12 +24,12 @@ enum CaptureError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .displayNotFound: "找不到螢幕"
-        case .windowNotFound: "找不到視窗"
-        case .noImage: "沒有取得影像"
-        case .encoding: "無法編碼影像"
-        case .clipboard: "無法寫入剪貼簿"
-        case .clipboardChanged: "剪貼簿已有新內容，未覆寫"
+        case .displayNotFound: String(localized: "找不到螢幕")
+        case .windowNotFound: String(localized: "找不到視窗")
+        case .noImage: String(localized: "沒有取得影像")
+        case .encoding: String(localized: "無法編碼影像")
+        case .clipboard: String(localized: "無法寫入剪貼簿")
+        case .clipboardChanged: String(localized: "剪貼簿已有新內容，未覆寫")
         }
     }
 }

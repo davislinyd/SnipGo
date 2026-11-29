@@ -53,14 +53,14 @@ final class CaptureSession {
         pendingProgress?.cancel()
         let progress = Task {
             try await Task.sleep(for: Self.progressDelay)
-            status = SessionStatus(kind: .progress, message: "編碼中…")
+            status = SessionStatus(kind: .progress, message: String(localized: "編碼中…"))
         }
         pendingProgress = progress
         defer { progress.cancel() }
         guard let encoded = try await clipboard.write(original, recipe: recipe, screenScale: screenScale)
         else { return nil }
         let format = recipe.format.fileExtension.uppercased()
-        status = SessionStatus(kind: .success, message: "已複製 \(format) \(encoded.width) × \(encoded.height)")
+        status = SessionStatus(kind: .success, message: String(localized: "已複製 \(format) \(encoded.width) × \(encoded.height)"))
         return encoded
     }
 
@@ -94,10 +94,10 @@ final class CaptureSession {
     /// 含標註的全解析度結果，供暫存後貼到其他截圖。
     func flattened() async -> Backdrop? {
         guard let image = await Renderer.annotatedInBackground(base, recipe.layers, unit: unit) else {
-            report("暫存失敗")
+            report(String(localized: "暫存失敗"))
             return nil
         }
-        status = SessionStatus(kind: .success, message: "已暫存 \(image.width) × \(image.height)")
+        status = SessionStatus(kind: .success, message: String(localized: "已暫存 \(image.width) × \(image.height)"))
         return Backdrop(image: image, unit: unit)
     }
 
@@ -106,9 +106,9 @@ final class CaptureSession {
         Task {
             do {
                 let url = try await FileSaver.save(original, recipe: recipe, screenScale: screenScale)
-                status = SessionStatus(kind: .success, message: "已存檔 \(url.lastPathComponent)")
+                status = SessionStatus(kind: .success, message: String(localized: "已存檔 \(url.lastPathComponent)"))
             } catch {
-                report("存檔失敗：\(error.localizedDescription)")
+                report(String(localized: "存檔失敗：\(error.localizedDescription)"))
             }
         }
     }
@@ -119,7 +119,7 @@ final class CaptureSession {
         isRecognizing = true
         pendingProgress?.cancel()
         recognizedText = nil
-        status = SessionStatus(kind: .progress, message: "辨識中…")
+        status = SessionStatus(kind: .progress, message: String(localized: "辨識中…"))
         let started = ContinuousClock.now
         let layers = recipe.layers, base = base, unit = unit
         Task {
@@ -133,14 +133,14 @@ final class CaptureSession {
                 let count = text.count { !$0.isWhitespace }
                 recognizedText = count == 0 ? nil : text
                 status = count == 0
-                    ? SessionStatus(kind: .info, message: "找不到文字")
-                    : SessionStatus(kind: .success, message: "已複製 \(count) 字")
+                    ? SessionStatus(kind: .info, message: String(localized: "找不到文字"))
+                    : SessionStatus(kind: .success, message: String(localized: "已複製 \(count) 字"))
                 // 只記字數，不記內容。
                 Log.app.notice("ocr: chars=\(count, privacy: .public) elapsed=\(started.elapsedMS, privacy: .public)ms")
             } catch CaptureError.clipboardChanged {
                 report(CaptureError.clipboardChanged.localizedDescription)
             } catch {
-                report("辨識失敗：\(error.localizedDescription)")
+                report(String(localized: "辨識失敗：\(error.localizedDescription)"))
             }
         }
     }

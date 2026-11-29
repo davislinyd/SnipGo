@@ -27,7 +27,7 @@ final class ShortcutSettingsController: NSObject, NSWindowDelegate {
         if let window { return window.makeKeyAndOrderFront(nil) }
         let window = NSWindow(
             contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "快捷鍵設定"
+        window.title = String(localized: "快捷鍵設定")
         // 沒有 Dock 圖示，被其他視窗蓋住後找不回來。
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -108,7 +108,7 @@ private struct ShortcutSettingsView: View {
             Section {
                 ForEach(CaptureAction.allCases, id: \.self) { action in
                     LabeledContent(action.title) {
-                        Button(model.recording == action ? "請按下新組合…" : coordinator.shortcut(action).symbol) {
+                        Button(model.recording == action ? String(localized: "請按下新組合…") : coordinator.shortcut(action).symbol) {
                             onRecord(action)
                         }
                         .frame(minWidth: 120)

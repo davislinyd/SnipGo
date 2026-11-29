@@ -183,7 +183,7 @@ final class EditorController {
             in: stage.bounds)
         canvas.needsDisplay = true
         // 狀態會蓋住選項列，只短暫顯示。
-        let text = "縮放 \(Int((scale * 100).rounded()))%"
+        let text = String(localized: "縮放 \(Int((scale * 100).rounded()))%")
         model?.status = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak model] in
             if model?.status == text { model?.status = "" }
@@ -291,7 +291,7 @@ final class EditorController {
             discard()
         } else {
             escapeArmed = edits
-            model.status = "再按一次 Esc 放棄標註"
+            model.status = String(localized: "再按一次 Esc 放棄標註")
         }
     }
 

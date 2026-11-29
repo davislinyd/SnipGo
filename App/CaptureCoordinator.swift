@@ -182,9 +182,9 @@ final class CaptureCoordinator {
             if let id = hotKeys.register(keyCode: Int(shortcut.keyCode), modifiers: shortcut.carbonModifiers, action: handler) {
                 hotKeyIDs[action] = id
                 // 系統的同組快捷鍵優先，註冊成功也收不到；系統關閉後即生效。
-                if shortcut.conflictsWithSystem { errors.append("快捷鍵 \(shortcut.symbol) 被系統快捷鍵佔用") }
+                if shortcut.conflictsWithSystem { errors.append(String(localized: "快捷鍵 \(shortcut.symbol) 被系統快捷鍵佔用")) }
             } else {
-                errors.append("快捷鍵 \(shortcut.symbol) 註冊失敗")
+                errors.append(String(localized: "快捷鍵 \(shortcut.symbol) 註冊失敗"))
             }
         }
         hotKeyErrors = errors
@@ -192,9 +192,9 @@ final class CaptureCoordinator {
 
     /// 失敗時保留原本的組合並回傳原因。
     func apply(_ shortcut: Shortcut, for action: CaptureAction) -> String? {
-        guard shortcut.isAllowed else { return "需包含 ⌘ 或 ⌃" }
+        guard shortcut.isAllowed else { return String(localized: "需包含 ⌘ 或 ⌃") }
         if let other = CaptureAction.allCases.first(where: { $0 != action && self.shortcut($0) == shortcut }) {
-            return "\(shortcut.symbol) 已用於「\(other.title)」"
+            return String(localized: "\(shortcut.symbol) 已用於「\(other.title)」")
         }
         let previous = shortcuts[action]
         shortcuts[action] = shortcut
@@ -202,7 +202,7 @@ final class CaptureCoordinator {
         guard hotKeyIDs[action] != nil else {
             shortcuts[action] = previous
             resumeHotKeys()
-            return "\(shortcut.symbol) 已被其他 App 佔用"
+            return String(localized: "\(shortcut.symbol) 已被其他 App 佔用")
         }
         action.save(shortcut)
         return nil

@@ -55,7 +55,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("標註畫布")
+        setAccessibilityLabel(String(localized: "標註畫布"))
     }
 
     @available(*, unavailable)
@@ -571,7 +571,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.delegate = self
-        field.setAccessibilityLabel("標註文字")
+        field.setAccessibilityLabel(String(localized: "標註文字"))
         addSubview(field)
         textField = field
         styleTextField()

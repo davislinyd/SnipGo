@@ -102,7 +102,7 @@ private struct StatusRow: View {
                 .truncationMode(.middle)
                 .help(status?.message ?? "")
             if let onEditText {
-                OptionButton("編輯文字", action: onEditText)
+                OptionButton(String(localized: "編輯文字"), action: onEditText)
                     .background(.quaternary, in: .capsule)
                     .help("⌥E")
             }
@@ -158,8 +158,8 @@ private struct ActionButton: View {
     private let action: () -> Void
     @State private var isHovering = false
 
-    init(_ title: String, systemImage: String, shortcut: String, action: @escaping () -> Void) {
-        self.title = title
+    init(_ title: String.LocalizationValue, systemImage: String, shortcut: String, action: @escaping () -> Void) {
+        self.title = String(localized: title)
         self.systemImage = systemImage
         self.shortcut = shortcut
         self.action = action

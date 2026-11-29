@@ -251,7 +251,7 @@ private final class Loupe: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("放大鏡")
+        setAccessibilityLabel(String(localized: "放大鏡"))
     }
 
     @available(*, unavailable)

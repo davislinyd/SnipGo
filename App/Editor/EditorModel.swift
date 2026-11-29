@@ -11,16 +11,16 @@ enum AnnotationTool: CaseIterable {
 
     var title: String {
         switch self {
-        case .select: "選取"
-        case .arrow: "箭頭"
-        case .line: "直線"
-        case .rectangle: "框線"
-        case .highlight: "螢光筆"
-        case .spotlight: "聚光燈"
-        case .step: "編號章"
-        case .text: "文字"
-        case .mosaic: "馬賽克"
-        case .image: "圖片"
+        case .select: String(localized: "選取")
+        case .arrow: String(localized: "箭頭")
+        case .line: String(localized: "直線")
+        case .rectangle: String(localized: "框線")
+        case .highlight: String(localized: "螢光筆")
+        case .spotlight: String(localized: "聚光燈")
+        case .step: String(localized: "編號章")
+        case .text: String(localized: "文字")
+        case .mosaic: String(localized: "馬賽克")
+        case .image: String(localized: "圖片")
         }
     }
 

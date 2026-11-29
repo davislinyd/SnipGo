@@ -8,8 +8,8 @@ enum CaptureAction: CaseIterable {
 
     var title: String {
         switch self {
-        case .selection: "框選／視窗截圖"
-        case .fullScreen: "全螢幕截圖"
+        case .selection: String(localized: "框選／視窗截圖")
+        case .fullScreen: String(localized: "全螢幕截圖")
         }
     }
 

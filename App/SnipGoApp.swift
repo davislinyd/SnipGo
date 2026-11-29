@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct MenuContent: View {
     let coordinator: CaptureCoordinator
     let updater: Updater
+    @State private var language = AppLanguage.current
 
     var body: some View {
         // 快捷鍵由 HotKeyCenter 全域註冊，這裡只供顯示。
@@ -47,6 +48,14 @@ struct MenuContent: View {
             Button("快捷鍵設定…", systemImage: "keyboard") { coordinator.showShortcutSettings() }
             Button("存檔資料夾…", systemImage: "folder") { FileSaver.chooseFolder() }
             Button("螢幕錄製權限…", systemImage: "lock.shield") { PermissionGate.showGuide() }
+            // 語言名稱一律顯示原文。
+            Picker("語言", systemImage: "globe", selection: $language) {
+                Text("跟隨系統").tag(AppLanguage.system)
+                Text(verbatim: "English").tag(AppLanguage.english)
+                Text(verbatim: "繁體中文").tag(AppLanguage.chinese)
+            }
+            .pickerStyle(.menu)
+            .onChange(of: language) { AppLanguage.select(language) }
             if let version = updater.pendingVersion {
                 Button("安裝新版本 \(version)…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
             } else {

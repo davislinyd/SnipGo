@@ -42,9 +42,9 @@ struct LayerPanel: View {
     var body: some View {
         let rows = rows
         VStack(alignment: .leading, spacing: 2 * pixelUnit) {
-            PixelText(string: "圖層", color: Color(hex: 0xffdc66))
+            PixelText(string: String(localized: "圖層"), color: Color(hex: 0xffdc66))
             if rows.isEmpty {
-                PixelText(string: "尚無標註", color: Color(hex: 0x808aa2))
+                PixelText(string: String(localized: "尚無標註"), color: Color(hex: 0x808aa2))
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -78,9 +78,9 @@ struct LayerPanel: View {
         switch row {
         case .group(let group):
             let isHidden = items.allSatisfy { $0.group != group || $0.isHidden }
-            let name = "群組 \(groups[group] ?? 0)"
+            let name = String(localized: "群組 \(groups[group] ?? 0)")
             return Line(
-                name: name, value: isHidden ? "\(name)（隱藏）" : name, isHidden: isHidden,
+                name: name, value: isHidden ? String(localized: "\(name)（隱藏）") : name, isHidden: isHidden,
                 isSelected: model.selectedGroup == group, isMember: false)
         case .layer(let id):
             guard let index = items.firstIndex(where: { $0.id == id }) else {
@@ -89,8 +89,8 @@ struct LayerPanel: View {
             let layer = items[index]
             let name = layer.annotation.layerName(number: items.layerNumbers[id])
             var value = name
-            if let group = layer.group { value += "（群組 \(groups[group] ?? 0)）" }
-            if layer.isHidden { value += "（隱藏）" }
+            if let group = layer.group { value = String(localized: "\(value)（群組 \(groups[group] ?? 0)）") }
+            if layer.isHidden { value = String(localized: "\(value)（隱藏）") }
             return Line(
                 name: name, value: value, color: layer.annotation.layerColor, isHidden: layer.isHidden,
                 isSelected: model.selection == index, isMember: layer.group != nil)
@@ -146,7 +146,7 @@ struct LayerPanel: View {
         .zIndex(isDragged ? 1 : 0)
     }
 
-    private func icon(_ title: String, _ rows: [String], _ perform: @escaping () -> Void) -> some View {
+    private func icon(_ title: LocalizedStringKey, _ rows: [String], _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             PixelSprite(rows: rows)
                 .frame(width: 11 * pixelUnit, height: Self.rowHeight)

@@ -30,8 +30,8 @@ restart() {
     done
     sleep 1
 }
-# 以啟動參數指定存檔資料夾，不改動使用者偏好設定。
-restart --args -saveFolder "$OUT/saved 資料夾" ${APP_ARGS:-} || exit 1
+# 以啟動參數指定存檔資料夾與介面語言（測試以中文標題找按鈕），不改動使用者偏好設定。
+restart --args -saveFolder "$OUT/saved 資料夾" -AppleLanguages '(zh-Hant)' ${APP_ARGS:-} || exit 1
 "$OUT/uitest" "$OUT" "$@"
 status=$?
 restart

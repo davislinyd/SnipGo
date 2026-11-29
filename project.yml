@@ -2,8 +2,9 @@ name: SnipGo
 options:
   deploymentTarget:
     macOS: "26.0"
-  # 介面只有繁體中文；讓系統與 Sparkle 的更新視窗也用繁體中文，而不是跟系統語言用英文。
-  developmentLanguage: zh-Hant
+  # 介面有英文與繁體中文（App/Localizable.xcstrings，以中文原文為 key），跟隨系統語言；
+  # 系統語言兩者皆非時退回英文。Sparkle 與系統元件跟著 App 選用的語系。
+  developmentLanguage: en
 configFiles:
   Debug: Config/Signing.xcconfig
   Release: Config/Signing.xcconfig
@@ -35,6 +36,8 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         ENABLE_APP_SANDBOX: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # 建置時抽出可在地化字串，Xcode 會把新 key 同步進 Localizable.xcstrings。
+        SWIFT_EMIT_LOC_STRINGS: YES
       configs:
         Release:
           # 避免其他程序附加到持有螢幕錄製權限的 App。

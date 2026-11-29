@@ -20,7 +20,7 @@ final class TextEditorController: NSObject, NSWindowDelegate {
         let window = TextEditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [.titled, .closable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "編輯辨識文字"
+        window.title = String(localized: "編輯辨識文字")
         // 沒有 Dock 圖示，被其他視窗蓋住後找不回來。
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -151,7 +151,7 @@ private final class TextDraft {
     }
 
     var message: String {
-        if text == escapeArmed { return "再按一次 Esc 放棄修改" }
+        if text == escapeArmed { return String(localized: "再按一次 Esc 放棄修改") }
         return error ?? ""
     }
 }

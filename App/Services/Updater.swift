@@ -47,7 +47,7 @@ final class Updater: NSObject, SPUStandardUserDriverDelegate {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "SnipGo（有新版本）"
+        image.accessibilityDescription = String(localized: "SnipGo（有新版本）")
         return image
     }
 }

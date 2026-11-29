@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 選項視窗加像素筆盒。大小固定，切換工具時版面不跳動。
 struct ToolDock: View {
-    /// 需容得下「▶」加三個中文字（文字不隨像素格縮放）。
+    /// 需容得下「▶」加三個中文字或六個英文字母（文字不隨像素格縮放）。
     private static let slotWidth: CGFloat = 35 * pixelUnit
     /// 選取的道具升起的高度。
     private static let lift: CGFloat = 6 * pixelUnit
@@ -78,19 +78,19 @@ struct ToolDock: View {
                 }
             }
             HStack(spacing: pixelUnit) {
-                choice("白色底色", isSelected: model.style.hasBackground, rows: Self.backgroundIcon) {
+                choice(String(localized: "白色底色"), isSelected: model.style.hasBackground, rows: Self.backgroundIcon) {
                     model.restyle { $0.hasBackground.toggle() }
                 }
-                choice("文字框線", isSelected: model.style.hasBorder, rows: Self.borderIcon) {
+                choice(String(localized: "文字框線"), isSelected: model.style.hasBorder, rows: Self.borderIcon) {
                     model.restyle { $0.hasBorder.toggle() }
                 }
             }
-        case .spotlight: PixelText(string: "拖曳框出要打亮的範圍")
-        case .mosaic: PixelText(string: "拖曳框出要遮蔽的範圍")
-        case .select: PixelText(string: "點選標註即可移動或修改")
+        case .spotlight: PixelText(string: String(localized: "拖曳框出要打亮的範圍"))
+        case .mosaic: PixelText(string: String(localized: "拖曳框出要遮蔽的範圍"))
+        case .select: PixelText(string: String(localized: "點選標註即可移動或修改"))
         case .image:
             Button(action: onSwapBase) {
-                PixelText(string: "交換底圖")
+                PixelText(string: String(localized: "交換底圖"))
                     .padding(.horizontal, 3 * pixelUnit)
                     .frame(height: 11 * pixelUnit)
                     .background { PixelFrame() }
@@ -99,7 +99,7 @@ struct ToolDock: View {
             .buttonStyle(.plain)
             .help("這張變成底圖，原本的底圖連同標註變成子畫面")
             .accessibilityLabel("交換底圖")
-            PixelText(string: "拖曳角落縮放")
+            PixelText(string: String(localized: "拖曳角落縮放"))
         }
     }
 
@@ -131,9 +131,9 @@ struct ToolDock: View {
     }
 
     private func slider(
-        _ title: String, _ keyPath: WritableKeyPath<ToolStyle, CGFloat>, _ range: ClosedRange<CGFloat>
+        _ title: String.LocalizationValue, _ keyPath: WritableKeyPath<ToolStyle, CGFloat>, _ range: ClosedRange<CGFloat>
     ) -> some View {
-        PixelSlider(title: title, value: model.style[keyPath: keyPath], range: range) { value, isFinal in
+        PixelSlider(title: String(localized: title), value: model.style[keyPath: keyPath], range: range) { value, isFinal in
             model.restyle(isFinal: isFinal) { $0[keyPath: keyPath] = value }
         }
     }
@@ -246,12 +246,13 @@ struct ToolDock: View {
     }
 
     private func action(
-        _ title: String, _ icon: [String], _ shortcut: String? = nil, isProminent: Bool = false,
+        _ title: String.LocalizationValue, _ icon: [String], _ shortcut: String? = nil, isProminent: Bool = false,
         _ perform: @escaping () -> Void
     ) -> some View {
-        Button(action: perform) { PixelSprite(rows: icon) }
+        let title = String(localized: title)
+        return Button(action: perform) { PixelSprite(rows: icon) }
             .buttonStyle(PixelButtonStyle(isProminent: isProminent))
-            .help(shortcut.map { "\(title)（\($0)）" } ?? title)
+            .help(shortcut.map { String(localized: "\(title)（\($0)）") } ?? title)
             .accessibilityLabel(title)
     }
 
@@ -399,7 +400,7 @@ private struct PixelSlider: View {
 
 /// 系統的下拉選單，列出本機字型。
 private final class FontMenu: NSObject {
-    static let systemName = "系統字型"
+    static let systemName = String(localized: "系統字型")
     private let onChoose: (String?) -> Void
 
     private init(onChoose: @escaping (String?) -> Void) {
@@ -506,9 +507,9 @@ private struct Sparkles: View {
 private extension LineDash {
     var title: String {
         switch self {
-        case .solid: "實線"
-        case .dashed: "虛線"
-        case .dotted: "點線"
+        case .solid: String(localized: "實線")
+        case .dashed: String(localized: "虛線")
+        case .dotted: String(localized: "點線")
         }
     }
 
@@ -527,9 +528,9 @@ private extension LineDash {
 private extension TextAlign {
     var title: String {
         switch self {
-        case .left: "靠左"
-        case .center: "置中"
-        case .right: "靠右"
+        case .left: String(localized: "靠左")
+        case .center: String(localized: "置中")
+        case .right: String(localized: "靠右")
         }
     }
 
@@ -548,10 +549,10 @@ private extension TextAlign {
 private extension AnnotationColor {
     var title: String {
         switch self {
-        case .red: "紅色"
-        case .yellow: "黃色"
-        case .green: "綠色"
-        case .blue: "藍色"
+        case .red: String(localized: "紅色")
+        case .yellow: String(localized: "黃色")
+        case .green: String(localized: "綠色")
+        case .blue: String(localized: "藍色")
         }
     }
 }

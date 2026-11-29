@@ -118,9 +118,10 @@
 
 ## 8. 系統整合
 
-- 選單列常駐，無 Dock 圖示。選單：兩種截圖、快捷鍵設定、權限、更改存檔資料夾、檢查更新、結束。執行中再次開啟 App（Finder、Spotlight）也會打開快捷鍵設定，選單列圖示被系統隱藏時仍找得到。
+- 選單列常駐，無 Dock 圖示。選單：兩種截圖、快捷鍵設定、權限、更改存檔資料夾、語言、檢查更新、結束。執行中再次開啟 App（Finder、Spotlight）也會打開快捷鍵設定，選單列圖示被系統隱藏時仍找得到。
 - 未授權螢幕錄製時顯示引導，可開啟系統設定；授權後需重新啟動 App。
-- 更新：Sparkle 每天檢查一次 `releases/latest/download/appcast.xml`，有新版時詢問（剛啟動或閒置時直接跳出視窗；其他時候只在選單列圖示加點、選單項目改為「安裝新版本 x.y.z…」，避免視窗被壓在其他 App 後面）；更新視窗與系統元件跟著 App 的開發語系 zh-Hant 顯示繁體中文；下載的 DMG 須通過 EdDSA 簽章（公鑰在 `App/Info.plist`）與同一 Developer ID 簽章檢查才會替換 App 並重新啟動。
+- 介面語言：英文與繁體中文，預設跟隨系統，兩者皆非時用英文。字串在 `App/Localizable.xcstrings`，以中文原文為 key，新增字串須同時寫 `en` 與 `zh-Hant` 值（XcodeGen 產生的 knownRegions 沒有 zh-Hant，不寫值就不會產出 `zh-Hant.lproj`）；`String` 型別的字面值要用 `String(localized:)`。選單「語言」寫入 App 自己的 `AppleLanguages`（與系統設定的 App 語言同一個值），重新啟動後套用。
+- 更新：Sparkle 每天檢查一次 `releases/latest/download/appcast.xml`，有新版時詢問（剛啟動或閒置時直接跳出視窗；其他時候只在選單列圖示加點、選單項目改為「安裝新版本 x.y.z…」，避免視窗被壓在其他 App 後面）；更新視窗與系統元件跟著 App 選用的語系；下載的 DMG 須通過 EdDSA 簽章（公鑰在 `App/Info.plist`）與同一 Developer ID 簽章檢查才會替換 App 並重新啟動。
 - 快捷鍵以 Carbon `RegisterEventHotKey` 註冊；截圖快捷鍵失敗時顯示在選單，面板快捷鍵失敗只記 log。
 - 快捷鍵設定視窗（系統樣式）：點一列後按下的下一個組合即為新快捷鍵，`Esc` 或視窗失焦取消。須含 `⌘` 或 `⌃`（避開面板的 `⌥` 鍵），兩個動作不可相同；錄製期間暫停截圖快捷鍵。註冊失敗（被其他 App 佔用）保留原組合並顯示原因。存在 UserDefaults，有「還原預設」。
 - 系統快捷鍵（如 `⌘⇧3`／`⌘⇧4`／`⌘⇧5` 截圖）啟用時會先被系統攔走，錄製器也收不到。以 `CopySymbolicHotKeys` 比對已啟用的系統快捷鍵：衝突時設定視窗與選單顯示提示；視窗附按鈕開啟「系統設定 → 鍵盤」，由使用者自行關閉系統截圖鍵後再錄製。不修改系統偏好設定。
