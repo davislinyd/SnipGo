@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>SUFeedURL</key>
+	<string>https://github.com/davislinyd/SnipGo/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>LnHNdVSnokxdKHDuA1vg9niHUXNWV33CwT0geNasAAo=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+</dict>
+</plist>

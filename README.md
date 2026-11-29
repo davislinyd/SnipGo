@@ -8,6 +8,8 @@
 
 從 [Releases](https://github.com/davislinyd/SnipGo/releases/latest) 下載 `SnipGo.dmg`（Developer ID 簽章並經 Apple 公證），打開後把 SnipGo 拖到「應用程式」。需要 macOS 26 以上。首次啟動的授權步驟見下方「建置與安裝」最後兩段。
 
+之後的版本不必再下載：SnipGo 每天自動檢查一次，有新版時詢問是否安裝，按「安裝更新項目」即下載、替換並重新啟動；也可從選單列的「檢查更新…」立即檢查。剛啟動或電腦閒置時直接跳出詢問視窗；其他時候不打斷工作，改在選單列圖示右上角加一個點，選單出現「安裝新版本 x.y.z…」。1.0.0 沒有這個功能，需手動安裝一次新版。
+
 ## 自行建置：需求
 
 - macOS 26 以上
@@ -136,10 +138,16 @@ Tools/uitest/run.sh
 
 ### 發版
 
-需要 Developer ID Application 憑證（在鑰匙圈）與一次性建立的公證憑證：
+需要 Developer ID Application 憑證（在鑰匙圈）、一次性建立的公證憑證，以及 Sparkle 更新簽章私鑰（已用 `generate_keys` 存在發版機的鑰匙圈，公鑰在 `App/Info.plist`）：
 
 ```sh
 xcrun notarytool store-credentials snipgo-notary --key <AuthKey.p8> --key-id <Key ID> --issuer <Issuer ID>
+```
+
+私鑰遺失就無法再發出使用者能自動安裝的更新，請備份（`generate_keys` 在 `build/SourcePackages/artifacts/sparkle/Sparkle/bin/`，解析套件後才有）：
+
+```sh
+generate_keys -x sparkle-private-key   # 匯出；換機時 generate_keys -f sparkle-private-key 匯入
 ```
 
 先改 `project.yml` 的 `MARKETING_VERSION` 並 commit，工作樹乾淨時執行：
@@ -147,7 +155,7 @@ xcrun notarytool store-credentials snipgo-notary --key <AuthKey.p8> --key-id <Ke
 ```sh
 Tools/release.sh
 git tag v<版本> && git push origin v<版本>
-gh release create v<版本> build/release/SnipGo.dmg build/release/SnipGo.dmg.sha256
+gh release create v<版本> build/release/SnipGo.dmg build/release/SnipGo.dmg.sha256 build/release/appcast.xml
 ```
 
-`Tools/release.sh` 建置 Release、以 Developer ID 簽章（Hardened Runtime、時間戳）、製作 DMG、送 Apple 公證並 staple，產物在 `build/release/`。公證 profile 名稱可用 `NOTARY_PROFILE` 覆寫。
+`Tools/release.sh` 建置 Release、以 Developer ID 簽章（Hardened Runtime、時間戳，含 Sparkle 內嵌元件）、製作 DMG、送 Apple 公證並 staple，再以 EdDSA 簽 DMG 產生 `appcast.xml`，產物在 `build/release/`。App 讀最新 Release 的 `appcast.xml`，所以它必須和 DMG 一起上傳。公證 profile 名稱可用 `NOTARY_PROFILE` 覆寫。

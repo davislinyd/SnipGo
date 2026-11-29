@@ -6,14 +6,18 @@ struct SnipGoApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        MenuBarExtra("SnipGo", systemImage: "camera.viewfinder") {
-            MenuContent(coordinator: delegate.coordinator)
+        MenuBarExtra {
+            MenuContent(coordinator: delegate.coordinator, updater: delegate.updater)
+        } label: {
+            Image(nsImage: Updater.menuBarIcon(badged: delegate.updater.pendingVersion != nil))
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let coordinator = CaptureCoordinator()
+    // 每天自動檢查一次（Info.plist 的 SUEnableAutomaticChecks），有新版時詢問是否安裝。
+    let updater = Updater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator.start()
@@ -28,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct MenuContent: View {
     let coordinator: CaptureCoordinator
+    let updater: Updater
 
     var body: some View {
         // 快捷鍵由 HotKeyCenter 全域註冊，這裡只供顯示。
@@ -42,6 +47,11 @@ struct MenuContent: View {
             Button("快捷鍵設定…", systemImage: "keyboard") { coordinator.showShortcutSettings() }
             Button("存檔資料夾…", systemImage: "folder") { FileSaver.chooseFolder() }
             Button("螢幕錄製權限…", systemImage: "lock.shield") { PermissionGate.showGuide() }
+            if let version = updater.pendingVersion {
+                Button("安裝新版本 \(version)…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
+            } else {
+                Button("檢查更新…", systemImage: "arrow.triangle.2.circlepath") { updater.checkForUpdates() }
+            }
         }
         Section {
             Text(Self.version)

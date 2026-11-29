@@ -1,6 +1,6 @@
 #!/bin/sh
-# 建置 Release、以 Developer ID 簽章、製作 DMG、送 Apple 公證並 staple。產物在 build/release/。
-# 需要：鑰匙圈中的 Developer ID Application 憑證，以及
+# 建置 Release、以 Developer ID 簽章、製作 DMG、送 Apple 公證並 staple、產生 Sparkle 更新清單。產物在 build/release/。
+# 需要：鑰匙圈中的 Developer ID Application 憑證、Sparkle EdDSA 私鑰（generate_keys 產生，公鑰在 App/Info.plist），以及
 #   xcrun notarytool store-credentials snipgo-notary --key <AuthKey.p8> --key-id <ID> --issuer <Issuer>
 # NOTARY_PROFILE 可覆寫 profile 名稱。
 set -eu
@@ -21,7 +21,22 @@ xcodebuild -project SnipGo.xcodeproj -scheme SnipGo -configuration Release -deri
     -destination 'generic/platform=macOS' \
     CODE_SIGN_IDENTITY="Developer ID Application" OTHER_CODE_SIGN_FLAGS=--timestamp -quiet build
 
+# Sparkle 內嵌的 helper 是 ad-hoc 簽章，公證會拒絕；依 Sparkle 文件由內而外以 Developer ID 重簽，最後重簽 App。
+IDENTITY=$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=\(Developer ID Application:.*\)/\1/p')
+[ -n "$IDENTITY" ] || { echo "不是 Developer ID 簽章"; exit 1; }
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+sign() { codesign -f -s "$IDENTITY" -o runtime --timestamp "$@"; }
+sign "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
+sign --preserve-metadata=entitlements "$SPARKLE/Versions/B/XPCServices/Downloader.xpc"
+sign "$SPARKLE/Versions/B/Autoupdate"
+sign "$SPARKLE/Versions/B/Updater.app"
+sign "$SPARKLE"
+sign --preserve-metadata=entitlements "$APP"
+
 codesign --verify --deep --strict "$APP"
+for code in "$SPARKLE" "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"/Versions/B/XPCServices/*.xpc; do
+    codesign -dvv "$code" 2>&1 | grep -q "^Authority=Developer ID Application:" || { echo "不是 Developer ID 簽章：$code"; exit 1; }
+done
 info=$(codesign -dvv "$APP" 2>&1)
 echo "$info" | grep -q "^Authority=Developer ID Application:" || { echo "不是 Developer ID 簽章"; exit 1; }
 echo "$info" | grep -q "flags=.*runtime" || { echo "缺少 Hardened Runtime"; exit 1; }
@@ -33,7 +48,6 @@ mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/SnipGo.app"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname SnipGo -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
-IDENTITY=$(echo "$info" | sed -n 's/^Authority=\(Developer ID Application:.*\)/\1/p')
 codesign --timestamp --sign "$IDENTITY" "$DMG"
 
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
@@ -41,4 +55,28 @@ xcrun stapler staple "$DMG"
 xcrun stapler validate "$DMG"
 spctl -a -t open --context context:primary-signature -v "$DMG"
 (cd "$OUT" && shasum -a 256 SnipGo.dmg > SnipGo.dmg.sha256)
-echo "完成：$DMG"
+
+# 更新清單，與 DMG 一起當 Release 附件；App 讀 releases/latest/download/appcast.xml。
+# sign_update 用鑰匙圈裡的 EdDSA 私鑰，輸出 sparkle:edSignature="…" length="…"。
+SIGNATURE=$("$OUT/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" "$DMG")
+BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
+REPO=https://github.com/davislinyd/SnipGo
+cat > "$OUT/appcast.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>SnipGo</title>
+    <item>
+      <title>SnipGo $VERSION</title>
+      <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+      <sparkle:version>$BUILD</sparkle:version>
+      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>$REPO/releases/tag/v$VERSION</sparkle:fullReleaseNotesLink>
+      <enclosure url="$REPO/releases/download/v$VERSION/SnipGo.dmg" type="application/octet-stream" $SIGNATURE/>
+    </item>
+  </channel>
+</rss>
+EOF
+xmllint --noout "$OUT/appcast.xml"
+echo "完成：$DMG、$OUT/appcast.xml"

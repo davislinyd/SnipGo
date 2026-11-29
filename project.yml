@@ -2,12 +2,17 @@ name: SnipGo
 options:
   deploymentTarget:
     macOS: "26.0"
+  # 介面只有繁體中文；讓系統與 Sparkle 的更新視窗也用繁體中文，而不是跟系統語言用英文。
+  developmentLanguage: zh-Hant
 configFiles:
   Debug: Config/Signing.xcconfig
   Release: Config/Signing.xcconfig
 packages:
   SnipGoCore:
     path: Core
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.10.1
 targets:
   SnipGo:
     type: application
@@ -15,12 +20,15 @@ targets:
     sources: [App]
     dependencies:
       - package: SnipGoCore
+      - package: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.snipgo.app
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: 1
         GENERATE_INFOPLIST_FILE: YES
+        # 只放 Sparkle 的自訂鍵，其餘由 INFOPLIST_KEY_ 產生後合併。
+        INFOPLIST_FILE: App/Info.plist
         INFOPLIST_KEY_LSUIElement: YES
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor

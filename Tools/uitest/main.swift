@@ -2169,7 +2169,7 @@ func testMenuBar() {
     func menuItem(_ title: String) -> AXUIElement? {
         find(app) { attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole && attribute($0, kAXTitleAttribute) as? String == title }
     }
-    let titles = ["框選／視窗截圖", "全螢幕截圖", "快捷鍵設定…", "存檔資料夾…", "螢幕錄製權限…", "結束 SnipGo"]
+    let titles = ["框選／視窗截圖", "全螢幕截圖", "快捷鍵設定…", "存檔資料夾…", "螢幕錄製權限…", "檢查更新…", "結束 SnipGo"]
     let missing = titles.filter { menuItem($0) == nil }
     check("選單項目齊全", missing.isEmpty, "缺少 \(missing)")
     let shortcuts = titles.prefix(2).map { menuItem($0).flatMap { attribute($0, kAXMenuItemCmdCharAttribute) as? String } ?? "-" }
