@@ -15,10 +15,10 @@ struct PictureInPictureTests {
     @Test func resizingKeepsAspectRatioAndAnchorsOppositeCorner() {
         let image = Annotation.image(picture, in: CGRect(x: 10, y: 10, width: 40, height: 20))
         // 拖右下角：寬拉到 80 → 高 40。
-        #expect(image.movingHandle(2, to: CGPoint(x: 90, y: 15)).bounds(unit: 1)
+        #expect(image.movingHandle(2, to: CGPoint(x: 90, y: 15), unit: 1).bounds(unit: 1)
             == CGRect(x: 10, y: 10, width: 80, height: 40))
         // 拖左上角：高拉多時以高為準。
-        #expect(image.movingHandle(0, to: CGPoint(x: 45, y: -30)).bounds(unit: 1)
+        #expect(image.movingHandle(0, to: CGPoint(x: 45, y: -30), unit: 1).bounds(unit: 1)
             == CGRect(x: -70, y: -30, width: 120, height: 60))
         #expect(image.moved(by: CGVector(dx: 5, dy: -5)).bounds(unit: 1) == CGRect(x: 15, y: 5, width: 40, height: 20))
     }

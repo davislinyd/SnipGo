@@ -80,13 +80,30 @@ struct AnnotationEditingTests {
         // 角落也算，不像編號章是圓形。
         #expect(emoji.hits(CGPoint(x: 80, y: 80), tolerance: 0, unit: 2, includingInterior: false))
         #expect(!hits(emoji, 75, 50))
-        #expect(emoji.handles.isEmpty)
+        #expect(emoji.handles(unit: 2) == [
+            CGPoint(x: 18, y: 18), CGPoint(x: 82, y: 18), CGPoint(x: 82, y: 82), CGPoint(x: 18, y: 82),
+        ])
         #expect(emoji.moved(by: CGVector(dx: 7, dy: 8)) == .emoji("✅", at: CGPoint(x: 57, y: 58), size: 32))
+    }
+
+    @Test func draggingAnEmojiCornerResizesTheSquareFromTheOppositeCorner() {
+        let emoji = Annotation.emoji("✅", at: CGPoint(x: 50, y: 50), size: 32)
+        // 拖右下角，左上角 (18, 18) 不動；拉得較多的一邊決定邊長（100px = 50pt）。
+        #expect(emoji.movingHandle(2, to: CGPoint(x: 118, y: 90), unit: 2)
+            == .emoji("✅", at: CGPoint(x: 68, y: 68), size: 50))
+        // 拖過對角時往另一側長。
+        #expect(emoji.movingHandle(2, to: CGPoint(x: -22, y: 0), unit: 2)
+            == .emoji("✅", at: CGPoint(x: -2, y: -2), size: 20))
+        // 限制在滑桿範圍。
+        #expect(emoji.movingHandle(2, to: CGPoint(x: 20, y: 20), unit: 2)
+            == .emoji("✅", at: CGPoint(x: 34, y: 34), size: Annotation.emojiSizes.lowerBound))
+        #expect(emoji.movingHandle(0, to: CGPoint(x: -500, y: 0), unit: 2)
+            == .emoji("✅", at: CGPoint(x: -158, y: -158), size: Annotation.emojiSizes.upperBound))
     }
 
     @Test func movingShiftsEveryPoint() {
         let moved = line.moved(by: CGVector(dx: 5, dy: -3))
-        #expect(moved.handles == [CGPoint(x: 5, y: -3), CGPoint(x: 105, y: -3), CGPoint(x: 105, y: 97)])
+        #expect(moved.handles(unit: 1) == [CGPoint(x: 5, y: -3), CGPoint(x: 105, y: -3), CGPoint(x: 105, y: 97)])
         #expect(box(rect).moved(by: CGVector(dx: 1, dy: 2)) == box(rect.offsetBy(dx: 1, dy: 2)))
         let step = Annotation.step(at: .zero, color: .red, size: 28)
         #expect(step.moved(by: CGVector(dx: 7, dy: 8)) == .step(at: CGPoint(x: 7, y: 8), color: .red, size: 28))
@@ -94,29 +111,29 @@ struct AnnotationEditingTests {
 
     @Test func draggingACornerKeepsTheOppositeCorner() {
         // 角點順序：左上、右上、右下、左下。
-        #expect(box(rect).movingHandle(2, to: CGPoint(x: 100, y: 90))
+        #expect(box(rect).movingHandle(2, to: CGPoint(x: 100, y: 90), unit: 1)
             == box(CGRect(x: 10, y: 10, width: 90, height: 80)))
         // 拖過對角時仍是正向矩形。
-        #expect(Annotation.mosaic(rect).movingHandle(0, to: CGPoint(x: 60, y: 50))
+        #expect(Annotation.mosaic(rect).movingHandle(0, to: CGPoint(x: 60, y: 50), unit: 1)
             == .mosaic(CGRect(x: 50, y: 30, width: 10, height: 20)))
     }
 
     @Test func draggingANodeChangesOnlyThatNode() {
-        let changed = line.movingHandle(1, to: CGPoint(x: 50, y: 50))
-        #expect(changed.handles == [CGPoint(x: 0, y: 0), CGPoint(x: 50, y: 50), CGPoint(x: 100, y: 100)])
+        let changed = line.movingHandle(1, to: CGPoint(x: 50, y: 50), unit: 1)
+        #expect(changed.handles(unit: 1) == [CGPoint(x: 0, y: 0), CGPoint(x: 50, y: 50), CGPoint(x: 100, y: 100)])
     }
 
     @Test func newNodeJoinsTheNearestSegment() throws {
         let first = try #require(line.insertingNode(at: CGPoint(x: 50, y: 2)))
-        #expect(first.index == 1 && first.annotation.handles.count == 4)
-        #expect(first.annotation.handles[1] == CGPoint(x: 50, y: 2))
+        #expect(first.index == 1 && first.annotation.handles(unit: 1).count == 4)
+        #expect(first.annotation.handles(unit: 1)[1] == CGPoint(x: 50, y: 2))
         #expect(try #require(line.insertingNode(at: CGPoint(x: 101, y: 60))).index == 2)
         #expect(box(rect).insertingNode(at: .zero) == nil)
     }
 
     @Test func removingNodesKeepsAtLeastTwo() throws {
         let shorter = try #require(line.removingNode(1))
-        #expect(shorter.handles == [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 100)])
+        #expect(shorter.handles(unit: 1) == [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 100)])
         #expect(shorter.removingNode(0) == nil)
     }
 }

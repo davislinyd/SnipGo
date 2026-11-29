@@ -77,16 +77,19 @@ extension Annotation {
         }
     }
 
-    /// 可拖曳改形狀的點：線的節點，或矩形的四角（左上、右上、右下、左下）。
-    public var handles: [CGPoint] {
-        switch self {
-        case .line(let nodes, _, _): nodes
-        case .rectangle(let rect, _), .spotlight(let rect), .mosaic(let rect), .image(_, let rect):
+    /// 可拖曳改形狀的點：線的節點，或矩形與表情的四角（左上、右上、右下、左下）。
+    public func handles(unit: CGFloat) -> [CGPoint] {
+        func corners(_ rect: CGRect) -> [CGPoint] {
             [
                 CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
                 CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
             ]
-        case .highlight, .step, .text, .emoji: []
+        }
+        return switch self {
+        case .line(let nodes, _, _): nodes
+        case .rectangle(let rect, _), .spotlight(let rect), .mosaic(let rect), .image(_, let rect): corners(rect)
+        case .emoji: corners(bounds(unit: unit))
+        case .highlight, .step, .text: []
         }
     }
 
@@ -109,7 +112,8 @@ extension Annotation {
         }
     }
 
-    public func movingHandle(_ index: Int, to point: CGPoint) -> Annotation {
+    public func movingHandle(_ index: Int, to point: CGPoint, unit: CGFloat) -> Annotation {
+        let handles = handles(unit: unit)
         guard handles.indices.contains(index) else { return self }
         // 矩形以對角固定。
         func resized() -> CGRect {
@@ -135,7 +139,17 @@ extension Annotation {
             return .image(picture, in: CGRect(
                 x: dx < 0 ? anchor.x - width : anchor.x, y: dy < 0 ? anchor.y - height : anchor.y,
                 width: width, height: height))
-        case .highlight, .step, .text, .emoji: return self
+        case .emoji(let symbol, _, _):
+            // 維持正方形：取拉得較多的一邊，大小（point）限制在 `emojiSizes`。
+            let anchor = handles[(index + 2) % 4]
+            let dx = point.x - anchor.x, dy = point.y - anchor.y
+            let range = Self.emojiSizes
+            let size = min(max((max(abs(dx), abs(dy)) / unit).rounded(), range.lowerBound), range.upperBound)
+            let half = size * unit / 2
+            return .emoji(
+                symbol, at: CGPoint(x: anchor.x + (dx < 0 ? -half : half), y: anchor.y + (dy < 0 ? -half : half)),
+                size: size)
+        case .highlight, .step, .text: return self
         }
     }
 

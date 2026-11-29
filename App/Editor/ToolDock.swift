@@ -91,7 +91,7 @@ struct ToolDock: View {
                     emojiChoice(symbol)
                 }
             }
-            slider("大小", \.size, 16...80)
+            slider("大小", \.size, Annotation.emojiSizes)
         case .spotlight: PixelText(string: String(localized: "拖曳框出要打亮的範圍"))
         case .mosaic: PixelText(string: String(localized: "拖曳框出要遮蔽的範圍"))
         case .select: PixelText(string: String(localized: "點選標註即可移動或修改"))

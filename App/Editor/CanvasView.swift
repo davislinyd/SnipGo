@@ -153,7 +153,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         context.saveGState()
         defer { context.restoreGState() }
         if case .line = annotation {} else { drawOutline(viewRect(annotation.bounds(unit: unit)), in: context) }
-        for handle in annotation.handles { drawHandle(viewPoint(handle), in: context) }
+        for handle in annotation.handles(unit: unit) { drawHandle(viewPoint(handle), in: context) }
         if let grip = grip(of: annotation) {
             drawHandle(grip, size: 14, in: context)
             // 十字箭號表示移動。
@@ -406,7 +406,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             if constrained, case .line(let nodes, _, _) = original {
                 end = Geometry.snapped(target, around: nodes[handle > 0 ? handle - 1 : 1])
             }
-            items[index].annotation = original.movingHandle(handle, to: end)
+            items[index].annotation = original.movingHandle(handle, to: end, unit: unit)
         case .bend, .none:
             return
         }
@@ -480,7 +480,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func handleIndex(of annotation: Annotation, at point: CGPoint) -> Int? {
-        annotation.handles.firstIndex { near(point, viewPoint($0), Self.reach) }
+        annotation.handles(unit: unit).firstIndex { near(point, viewPoint($0), Self.reach) }
     }
 
     private func annotation(to end: CGPoint, constrained: Bool) -> Annotation? {

@@ -1371,8 +1371,11 @@ func testTools() {
     tap("螢光筆"); tap("黃色"); canvas.stroke((700, 140), (900, 140))
     canvas.stroke((700, 140), (700, 190))
     tap("編號章"); tap("紅色"); canvas.tapPixel(1000, 150); canvas.tapPixel(1100, 150)
-    // 放下 ❌ 後仍選取著，改點 ✅ 換掉它，再放大。
-    tap("表情"); tap("❌"); canvas.tapPixel(1300, 300); tap("✅"); slide("大小", 0.98)
+    // 放下 ❌ 後仍選取著，改點 ✅ 換掉它；滑桿放大到 72pt（1228–1372），再拖右下角縮成 40pt（1228–1308）。
+    tap("表情"); tap("❌"); canvas.tapPixel(1300, 300); tap("✅"); slide("大小", 0.25)
+    let emojiSize = sliderValue("大小")
+    canvas.stroke((1372, 372), (1308, 308))
+    check("拖角落後滑桿跟著變", sliderValue("大小") == "40", "\(emojiSize) → \(sliderValue("大小"))")
     tap("文字"); tap("紅色")
     requireEditor()
     // 以字首搜尋選取系統下拉選單中的字型。
@@ -1404,10 +1407,10 @@ func testTools() {
     check("螢光筆半透明、連續兩筆都保留", isHighlight(pixel(out.image, 850, 140)) && isHighlight(pixel(out.image, 700, 180)),
           "\(pixel(out.image, 850, 140)) \(pixel(out.image, 700, 180))")
     check("編號章蓋兩個", isRedInk(pixel(out.image, 980, 150)) && isRedInk(pixel(out.image, 1080, 150)))
-    // 預設 32pt 只到 ±64px；放大後邊緣在 ±79px。
-    check("表情換成 ✅ 並放大", isGreenInk(pixel(out.image, 1240, 300)) && isGreenInk(pixel(out.image, 1300, 240))
-          && redInk(out.image, CGRect(x: 1230, y: 230, width: 140, height: 140)) == 0,
-          "\(pixel(out.image, 1240, 300)) \(pixel(out.image, 1300, 240))")
+    // 縮小後左上角固定在 (1228, 228)、右下到 1308；原本 72pt 的範圍外緣變回紙色。
+    check("表情換成 ✅ 並拖角落縮放", isGreenInk(pixel(out.image, 1242, 268)) && isGreenInk(pixel(out.image, 1268, 242))
+          && isPaper(pixel(out.image, 1340, 340)) && redInk(out.image, CGRect(x: 1232, y: 232, width: 70, height: 70)) == 0,
+          "\(pixel(out.image, 1242, 268)) \(pixel(out.image, 1268, 242)) \(pixel(out.image, 1340, 340))")
     let height = inkHeight(out.image, CGRect(x: 700, y: 240, width: 400, height: 135))
     check("字級放大生效", height > 55, "字高 \(height)px（預設約 30px）")
     check("聚光燈框內明亮、框外變暗", isPaper(pixel(out.image, 1300, 200)) && (90...140).contains(pixel(out.image, 300, 100)[0]),

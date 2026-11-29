@@ -88,6 +88,11 @@ public enum Annotation: Equatable, Sendable {
     case image(Backdrop, in: CGRect)
 }
 
+extension Annotation {
+    /// 表情的大小範圍（point）。Apple Color Emoji 最大點陣 160px，2x 螢幕超過 80pt 是放大點陣，邊緣略軟。
+    public static let emojiSizes: ClosedRange<CGFloat> = 16...240
+}
+
 /// 一張截圖與它擷取時的螢幕倍率：交換後的底圖或貼上的子畫面。
 public struct Backdrop: Equatable, Sendable {
     public var image: CGImage
