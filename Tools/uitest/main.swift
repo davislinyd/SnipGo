@@ -1497,6 +1497,79 @@ func testDragMove() {
     onMain { textWindow.orderOut(nil) }
 }
 
+/// 移動標註對齊其他標註的邊，拖曳中顯示虛線；按住 ⌃ 暫時關閉。群組整組移動也對齊。
+func testAlign() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("對齊：開啟標註", false); return }
+    let ppp = canvas.pixels.width / canvas.frame.width
+    // 都在 6pt 吸附距離內。
+    let d = (5 * ppp).rounded(), g = (4 * ppp).rounded()
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 100), (400, 200))
+    canvas.stroke((700, 300), (800, 400))
+    canvas.stroke((900, 300), (1000, 400))
+    tap("選取")
+    /// A 與 B 之間（x 200、y 240…260）有沒有深色虛線。
+    func guideShown() -> Bool {
+        let c = canvas.point(200, 250)
+        guard let shot = screenshot(CGRect(x: c.x - 4, y: c.y - 5, width: 8, height: 10), "align-guide.png") else { return false }
+        return (0..<shot.height).contains { y in (0..<shot.width).contains { x in pixel(shot, x, y)[0] < 120 } }
+    }
+    // B 左緣拖到 A 左緣右邊 d 像素處，放開前檢查虛線，按住 ⌃ 時消失。
+    requireEditor()
+    let from = canvas.point(700, 350), to = canvas.point(200 + d, 350)
+    mouse(.mouseMoved, from); pause(60); mouse(.leftMouseDown, from); pause(60)
+    for i in 1...8 {
+        let t = CGFloat(i) / 8
+        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y)); pause(16)
+    }
+    pause(200)
+    let shown = guideShown()
+    screenshot(canvas.frame, "align-drag.png")
+    mouse(.leftMouseDragged, to, flags: .maskControl); pause(200)
+    let hidden = !guideShown()
+    mouse(.leftMouseDragged, to); pause(100)
+    mouse(.leftMouseUp, to); pause(150)
+    check("拖曳中顯示對齊虛線", shown)
+    check("按住 ⌃ 隱藏對齊虛線", hidden)
+    // C 左緣拖到 A 右緣右邊 d 像素處，全程按住 ⌃。
+    requireEditor()
+    let cFrom = canvas.point(900, 350), cTo = canvas.point(400 + d, 350)
+    mouse(.mouseMoved, cFrom); pause(60); mouse(.leftMouseDown, cFrom); pause(60)
+    for i in 1...8 {
+        let t = CGFloat(i) / 8
+        mouse(.leftMouseDragged, CGPoint(x: cFrom.x + (cTo.x - cFrom.x) * t, y: cFrom.y), flags: .maskControl); pause(16)
+    }
+    mouse(.leftMouseUp, cTo, flags: .maskControl); pause(150)
+    guard let out = commitEditor() else { check("對齊：輸出", false); return }
+    save(out.image, "align.png")
+    let (x, y) = (Int(d), 350)
+    check("移動時左緣對齊另一個框",
+          isRedInk(pixel(out.image, 200, y)) && isPaper(pixel(out.image, 200 + x, y)),
+          "\(pixel(out.image, 200, y)) \(pixel(out.image, 200 + x, y))")
+    check("按住 ⌃ 移動不對齊",
+          isPaper(pixel(out.image, 400, y)) && isRedInk(pixel(out.image, 400 + x, y)),
+          "\(pixel(out.image, 400, y)) \(pixel(out.image, 400 + x, y))")
+    // 再次開啟：B、C 組成群組，整組右移到 B 左緣差 g 像素對上 A 右緣。
+    guard let again = openEditor(canvas.pixels) else { check("對齊：再次開啟", false); return }
+    tap("選取"); again.tapPixel(200, 350)
+    requireEditor()
+    let p = again.point(400 + d, 350)
+    mouse(.mouseMoved, p); pause(60)
+    mouse(.leftMouseDown, p, flags: .maskShift); pause(40)
+    mouse(.leftMouseUp, p, flags: .maskShift); pause(250)
+    again.stroke((200, 350), (400 - g, 350))
+    guard let grouped = commitEditor() else { check("對齊：群組輸出", false); return }
+    save(grouped.image, "align-group.png")
+    // 拖了 200 - g、對齊補 g：整組右移 200，C 左緣在 600 + d。
+    check("群組整組移動對齊非成員",
+          isRedInk(pixel(grouped.image, 400, y)) && isPaper(pixel(grouped.image, 400 - Int(g), y))
+          && isRedInk(pixel(grouped.image, 600 + x, y)),
+          "\(pixel(grouped.image, 400, y)) \(pixel(grouped.image, 400 - Int(g), y)) \(pixel(grouped.image, 600 + x, y))")
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
 /// 按住 Shift 畫線與拖端點，角度固定在 15° 的倍數。
 func testShiftSnap() {
     requireFront()
@@ -2471,7 +2544,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace),
         ("latency", testLatency),

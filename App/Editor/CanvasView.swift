@@ -7,6 +7,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private static let reach: CGFloat = 7
     /// 移動握把在線條上方的距離（point）。
     private static let gripOffset: CGFloat = 22
+    /// 移動時對齊其他標註與畫布的距離（point）。
+    private static let alignReach: CGFloat = 6
 
     private enum Drag {
         /// 畫新標註；`hit` 是單擊時要選取的既有標註。
@@ -34,6 +36,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var shiftHit: Int?
     /// 群組已選取時按下的成員：放開時沒有拖曳就單獨選取它。
     private var memberHit: Int?
+    /// 移動中對上的對齊線（像素），只畫在畫面上。
+    private var guides: [AlignmentGuide] = []
 
     init(model: EditorModel) {
         self.model = model
@@ -97,7 +101,38 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         Renderer.draw(shown, over: image, unit: unit, in: context)
         context.restoreGState()
         if editingIndex == nil, let selected = model.selected { drawSelection(selected, in: context) }
-        if let box = model.selectedGroup.map(groupBox), !box.isNull { drawOutline(viewRect(box), in: context) }
+        if let box = model.selectedGroup.map({ groupBox($0) }), !box.isNull { drawOutline(viewRect(box), in: context) }
+        drawGuides(in: context)
+    }
+
+    /// 對齊線：與選取外框相同的深底白色虛線，限制在影像內。
+    private func drawGuides(in context: CGContext) {
+        guard !guides.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: imageRect)
+        let path = CGMutablePath()
+        for guide in guides {
+            let a: CGPoint, b: CGPoint
+            switch guide.axis {
+            case .vertical:
+                a = CGPoint(x: guide.position, y: guide.span.lowerBound)
+                b = CGPoint(x: guide.position, y: guide.span.upperBound)
+            case .horizontal:
+                a = CGPoint(x: guide.span.lowerBound, y: guide.position)
+                b = CGPoint(x: guide.span.upperBound, y: guide.position)
+            }
+            path.move(to: viewPoint(a))
+            path.addLine(to: viewPoint(b))
+        }
+        context.setLineWidth(1)
+        context.addPath(path)
+        context.setStrokeColor(gray: 0, alpha: 0.7)
+        context.strokePath()
+        context.addPath(path)
+        context.setStrokeColor(gray: 1, alpha: 1)
+        context.setLineDash(phase: 0, lengths: [4, 3])
+        context.strokePath()
     }
 
     /// 虛線外框。
@@ -246,13 +281,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 drag = .handle(inserted.annotation, index: index, handle: inserted.index)
             }
         }
-        update(to: point, constrained: event.modifierFlags.contains(.shift))
+        update(to: point, modifiers: event.modifierFlags)
     }
 
-    /// 拖曳中按下或放開 Shift 立即生效。
+    /// 拖曳中按下或放開 Shift、⌃ 立即生效。
     override func flagsChanged(with event: NSEvent) {
         guard isDragging else { return super.flagsChanged(with: event) }
-        update(to: lastPoint, constrained: event.modifierFlags.contains(.shift))
+        update(to: lastPoint, modifiers: event.modifierFlags)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -262,11 +297,12 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             strokePoints = []
             shiftHit = nil
             memberHit = nil
+            guides = []
         }
         let point = convert(event.locationInWindow, from: nil)
         if isDragging {
             let isConstrained = event.modifierFlags.contains(.shift)
-            update(to: point, constrained: isConstrained)
+            update(to: point, modifiers: event.modifierFlags)
             guard case .create = drag else { return model.commitDraft() }
             // 預覽用的清單丟掉，改由模型正式新增。
             let created = model.draft == nil
@@ -328,9 +364,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     /// 可見成員的外接矩形（像素），即畫面上的虛線外框。
-    private func groupBox(_ group: Int) -> CGRect {
-        model.members(of: group).filter { !model.items[$0].isHidden }
-            .reduce(CGRect.null) { $0.union(model.items[$1].annotation.bounds(unit: unit)) }
+    private func groupBox(_ group: Int, in items: [AnnotationLayer]? = nil) -> CGRect {
+        let items = items ?? model.items
+        return items.filter { $0.group == group && !$0.isHidden }
+            .reduce(CGRect.null) { $0.union($1.annotation.bounds(unit: unit)) }
     }
 
     /// 虛線外框內都算，不分工具：繪圖工具下框線內部與成員間的空白也能拖。
@@ -338,23 +375,30 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         groupBox(group).insetBy(dx: -tolerance, dy: -tolerance).contains(target)
     }
 
-    private func update(to point: CGPoint, constrained: Bool) {
+    /// Shift：角度吸附；⌃：移動時暫不對齊。
+    private func update(to point: CGPoint, modifiers: NSEvent.ModifierFlags) {
         lastPoint = point
+        let constrained = modifiers.contains(.shift), aligning = !modifiers.contains(.control)
         let target = imagePoint(point)
         var items = model.history.items
+        let start = imagePoint(dragStart)
+        let offset = CGVector(dx: target.x - start.x, dy: target.y - start.y)
+        guides = []
         switch drag {
         case .create:
             if model.tool == .highlight { strokePoints.append(target) }
             guard let new = annotation(to: constrain(point, constrained), constrained: constrained) else { return }
             items.insert(new)
         case .move(let original, let index):
-            let start = imagePoint(dragStart)
-            items[index].annotation = original.moved(by: CGVector(dx: target.x - start.x, dy: target.y - start.y))
+            let moving = original.bounds(unit: unit)
+            let others = items.indices.filter { $0 != index }
+            let shift = aligning ? aligned(moving, offset: offset, others: others, in: items) : offset
+            items[index].annotation = original.moved(by: shift)
         case .moveGroup(let group):
-            let start = imagePoint(dragStart)
+            let others = items.indices.filter { items[$0].group != group }
+            let shift = aligning ? aligned(groupBox(group, in: items), offset: offset, others: others, in: items) : offset
             for index in items.indices where items[index].group == group {
-                items[index].annotation = items[index].annotation.moved(
-                    by: CGVector(dx: target.x - start.x, dy: target.y - start.y))
+                items[index].annotation = items[index].annotation.moved(by: shift)
             }
         case .handle(let original, let index, let handle):
             var end = target
@@ -367,6 +411,19 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             return
         }
         model.draft = items
+    }
+
+    /// 位移後對齊其他可見標註與畫布，更新對齊線並回傳修正後的位移。
+    private func aligned(
+        _ box: CGRect, offset: CGVector, others: [Int], in items: [AnnotationLayer]
+    ) -> CGVector {
+        guard !box.isNull else { return offset }
+        let targets = others.filter { !items[$0].isHidden }.map { items[$0].annotation.bounds(unit: unit) }
+            + [CGRect(origin: .zero, size: imageSize)]
+        let result = Geometry.alignment(
+            of: box.offsetBy(dx: offset.dx, dy: offset.dy), to: targets, threshold: Self.alignReach * pixelsPerPoint)
+        guides = result.guides
+        return CGVector(dx: offset.dx + result.offset.dx, dy: offset.dy + result.offset.dy)
     }
 
     /// 畫直線、箭頭與螢光筆時按住 Shift，角度固定在 15° 的倍數。

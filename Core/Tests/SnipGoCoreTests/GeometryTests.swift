@@ -216,3 +216,48 @@ struct SidePanelTests {
     }
 }
 
+
+struct AlignmentTests {
+    let target = CGRect(x: 100, y: 100, width: 200, height: 100)
+
+    @Test func snapsLeftEdgeWithinThreshold() {
+        let result = Geometry.alignment(
+            of: CGRect(x: 104, y: 400, width: 50, height: 30), to: [target], threshold: 6)
+        #expect(result.offset == CGVector(dx: -4, dy: 0))
+        #expect(result.guides == [AlignmentGuide(axis: .vertical, position: 100, span: 100...430)])
+    }
+
+    @Test func ignoresLinesBeyondThreshold() {
+        let result = Geometry.alignment(
+            of: CGRect(x: 110, y: 400, width: 50, height: 30), to: [target], threshold: 6)
+        #expect(result.offset == .zero && result.guides.isEmpty)
+    }
+
+    @Test func snapsCentersOnBothAxesIndependently() {
+        // 中心 (203, 147) 對到目標中心 (200, 150)。
+        let result = Geometry.alignment(
+            of: CGRect(x: 183, y: 137, width: 40, height: 20), to: [target], threshold: 6)
+        #expect(result.offset == CGVector(dx: -3, dy: 3))
+        #expect(result.guides == [
+            AlignmentGuide(axis: .vertical, position: 200, span: 100...200),
+            AlignmentGuide(axis: .horizontal, position: 150, span: 100...300),
+        ])
+    }
+
+    @Test func picksNearestCandidate() {
+        let other = CGRect(x: 498, y: 0, width: 10, height: 10)
+        // 右緣 503：離 other 左緣 498 差 5，離 other 中心 503 差 0。
+        let result = Geometry.alignment(
+            of: CGRect(x: 403, y: 300, width: 100, height: 40), to: [target, other], threshold: 6)
+        #expect(result.offset == .zero)
+        #expect(result.guides == [AlignmentGuide(axis: .vertical, position: 503, span: 0...340)])
+    }
+
+    @Test func flatLineAlignsWithBoxTop() {
+        // 水平直線的外接框高度為 0，上中下三條線重合。
+        let result = Geometry.alignment(
+            of: CGRect(x: 500, y: 97, width: 300, height: 0), to: [target], threshold: 6)
+        #expect(result.offset == CGVector(dx: 0, dy: 3))
+        #expect(result.guides == [AlignmentGuide(axis: .horizontal, position: 100, span: 100...800)])
+    }
+}

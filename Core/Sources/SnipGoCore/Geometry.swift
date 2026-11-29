@@ -6,6 +6,14 @@ public struct StageLayout: Equatable, Sendable {
     public let dock: CGRect
 }
 
+/// 移動標註時的對齊線（像素）。`vertical` 是 x 固定的直線；`span` 是沿另一軸的範圍。
+public struct AlignmentGuide: Equatable, Sendable {
+    public enum Axis: Sendable { case vertical, horizontal }
+    public let axis: Axis
+    public let position: CGFloat
+    public let span: ClosedRange<CGFloat>
+}
+
 public enum Geometry {
     /// 小於此距離（point）視為單擊。
     static let dragThreshold: CGFloat = 4
@@ -103,6 +111,38 @@ public enum Geometry {
         let angle = (atan2(dy, dx) / step).rounded() * step
         let length = hypot(dx, dy)
         return CGPoint(x: anchor.x + cos(angle) * length, y: anchor.y + sin(angle) * length)
+    }
+
+    /// `moving` 的左中右／上中下各軸獨立對齊 `targets` 中最近、距離在 `threshold` 內的同向線。
+    /// 回傳修正量，與修正後對上的輔助線；`span` 涵蓋移動框與對上的目標框。
+    public static func alignment(
+        of moving: CGRect, to targets: [CGRect], threshold: CGFloat
+    ) -> (offset: CGVector, guides: [AlignmentGuide]) {
+        func lines(_ rect: CGRect, _ axis: AlignmentGuide.Axis) -> [CGFloat] {
+            axis == .vertical ? [rect.minX, rect.midX, rect.maxX] : [rect.minY, rect.midY, rect.maxY]
+        }
+        func span(_ rect: CGRect, _ axis: AlignmentGuide.Axis) -> ClosedRange<CGFloat> {
+            axis == .vertical ? rect.minY...rect.maxY : rect.minX...rect.maxX
+        }
+        func shift(_ axis: AlignmentGuide.Axis) -> CGFloat {
+            let own = lines(moving, axis)
+            return targets.flatMap { lines($0, axis) }.flatMap { line in own.map { line - $0 } }
+                .filter { abs($0) <= threshold }.min { abs($0) < abs($1) } ?? 0
+        }
+        let offset = CGVector(dx: shift(.vertical), dy: shift(.horizontal))
+        let moved = moving.offsetBy(dx: offset.dx, dy: offset.dy)
+        func guides(_ axis: AlignmentGuide.Axis) -> [AlignmentGuide] {
+            let own = lines(moved, axis)
+            var spans: [CGFloat: ClosedRange<CGFloat>] = [:]
+            for target in targets {
+                for line in lines(target, axis) where own.contains(where: { abs($0 - line) < 0.5 }) {
+                    let both = span(target, axis), current = spans[line] ?? span(moved, axis)
+                    spans[line] = min(both.lowerBound, current.lowerBound)...max(both.upperBound, current.upperBound)
+                }
+            }
+            return spans.keys.sorted().map { AlignmentGuide(axis: axis, position: $0, span: spans[$0]!) }
+        }
+        return (offset, guides(.vertical) + guides(.horizontal))
     }
 
     /// 側邊面板放右上角，其次左上角；兩邊都蓋到內容時回傳右上角且 `isClear` 為 false。
