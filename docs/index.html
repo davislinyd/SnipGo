@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SnipGo — macOS 截圖工具 · Screenshot tool for macOS</title>
+<meta name="description" content="原生 macOS 截圖工具：按下快捷鍵，原圖立刻進剪貼簿；縮放、格式、標註、OCR 都是之後的選項。A native macOS screenshot tool: press a shortcut and the image is already on your clipboard.">
+<meta property="og:title" content="SnipGo">
+<meta property="og:description" content="截圖，直接進剪貼簿。Screenshot, straight to the clipboard.">
+<meta property="og:image" content="https://davislinyd.github.io/SnipGo/assets/hero.webp">
+<link rel="icon" href="assets/favicon.png">
+<style>
+@font-face{font-family:"Cubic 11";src:url("assets/fonts/Cubic_11-subset.woff2") format("woff2");font-display:swap}
+:root{
+  --bg:#f6f4ef;--bg2:#ffffff;--ink:#1d2030;--mute:#5d6275;--line:#e2ddd2;
+  --accent:#3d5afe;--accent-ink:#fff;--gold:#e8b443;--navy:#141a3a;--navy-2:#232c5e;
+  --wood:#8a5a2b;--shadow:0 20px 50px rgba(20,24,60,.14);
+  --pixel:"Cubic 11",ui-monospace,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Helvetica Neue",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#111320;--bg2:#1a1d2e;--ink:#eceef6;--mute:#a3a8bd;--line:#2b2f45;
+  --accent:#7d8cff;--accent-ink:#0d0f1a;--shadow:0 20px 50px rgba(0,0,0,.45);
+}}
+:root[data-theme="dark"]{
+  --bg:#111320;--bg2:#1a1d2e;--ink:#eceef6;--mute:#a3a8bd;--line:#2b2f45;
+  --accent:#7d8cff;--accent-ink:#0d0f1a;--shadow:0 20px 50px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
+img{max-width:100%;height:auto;display:block}
+a{color:var(--accent)}
+code,kbd{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+kbd{display:inline-block;min-width:1.7em;padding:0 .45em;border:1px solid var(--line);border-bottom-width:3px;border-radius:6px;background:var(--bg2);text-align:center;line-height:1.6;white-space:nowrap}
+html[data-lang="zh"] [lang="en"],html[data-lang="en"] [lang="zh-Hant"]{display:none!important}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+
+/* 頁首 */
+header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:20px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font:20px var(--pixel);color:var(--ink);text-decoration:none}
+.brand img{width:32px;height:32px}
+nav.links{display:flex;gap:18px;margin-left:auto;font-size:14px}
+nav.links a{color:var(--mute);text-decoration:none}
+nav.links a:hover{color:var(--ink)}
+.lang{display:flex;border:2px solid var(--ink);border-radius:0;font:13px var(--pixel)}
+.lang button{all:unset;cursor:pointer;padding:3px 10px;color:var(--ink)}
+.lang button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+
+/* Hero */
+.hero{padding:72px 0 40px;text-align:center}
+.hero .icon{width:112px;height:112px;margin:0 auto 20px;filter:drop-shadow(0 10px 20px rgba(20,24,60,.2))}
+h1{font:clamp(34px,6vw,60px)/1.2 var(--pixel);margin:0 0 18px;letter-spacing:.02em}
+.lead{max-width:680px;margin:0 auto 30px;font-size:clamp(16px,2.2vw,19px);color:var(--mute)}
+.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:12px 22px;font:17px var(--pixel);text-decoration:none;color:var(--ink);background:var(--bg2);
+  box-shadow:0 -3px 0 0 var(--ink),0 3px 0 0 var(--ink),-3px 0 0 0 var(--ink),3px 0 0 0 var(--ink),0 7px 0 0 rgba(0,0,0,.18)}
+.btn.primary{background:var(--accent);color:var(--accent-ink)}
+.btn:active{transform:translateY(2px)}
+.req{margin-top:16px;font-size:13px;color:var(--mute)}
+.shot{margin:44px auto 0;border-radius:14px;overflow:hidden;box-shadow:var(--shadow);border:1px solid var(--line)}
+
+/* 三步驟 */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:56px 0 24px}
+.step{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:22px}
+.step b{display:inline-block;font:15px var(--pixel);color:var(--accent-ink);background:var(--accent);padding:2px 10px;margin-bottom:10px}
+.step h3{margin:0 0 6px;font-size:18px}
+.step p{margin:0;color:var(--mute);font-size:15px}
+
+/* 功能 */
+section{padding:56px 0}
+.kicker{font:14px var(--pixel);color:var(--accent);letter-spacing:.08em}
+h2{font:clamp(26px,4vw,36px)/1.3 var(--pixel);margin:6px 0 14px}
+.feature{display:grid;grid-template-columns:1fr 1.25fr;gap:48px;align-items:center;padding:40px 0;border-top:1px dashed var(--line)}
+.features>.feature:nth-child(even){grid-template-columns:1.25fr 1fr}
+.features>.feature:nth-child(even) .text{order:2}
+.feature h3{font:24px/1.35 var(--pixel);margin:4px 0 12px}
+.feature p{color:var(--mute);margin:0 0 12px}
+.feature ul{margin:0;padding-left:1.2em;color:var(--mute)}
+.feature li{margin:4px 0}
+.feature>*,.pair>*{min-width:0}
+.feature figure{margin:0}
+.feature figure img{border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--line)}
+.feature figure.small img{max-width:min(420px,100%);margin:0 auto}
+.pair{display:grid;grid-template-columns:1fr 1.4fr;gap:16px;align-items:start}
+
+/* RPG 對話框 */
+.dialog{background:var(--navy);color:#f4f1e6;padding:22px 26px;margin:0;font-size:15px;
+  box-shadow:0 0 0 3px #f4f1e6,0 0 0 6px var(--navy),var(--shadow)}
+.dialog .who{font:14px var(--pixel);color:var(--gold);margin-bottom:6px}
+.tools{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.tools span{font:15px var(--pixel);padding:4px 10px;background:var(--navy-2);color:#f4f1e6;border:2px solid #f4f1e6}
+
+/* 表格 */
+.tables{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+table{width:100%;border-collapse:collapse;font-size:15px;background:var(--bg2);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:14px var(--pixel);color:var(--mute);background:color-mix(in srgb,var(--bg2) 70%,var(--bg))}
+tr:last-child td{border-bottom:0}
+td:first-child{white-space:nowrap}
+
+/* 安裝 */
+.install{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;counter-reset:n}
+.install li{list-style:none;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:20px;color:var(--mute)}
+.install li::before{counter-increment:n;content:counter(n);display:block;font:28px var(--pixel);color:var(--accent);margin-bottom:6px}
+.install li b{color:var(--ink)}
+details{margin-top:22px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:16px 20px}
+summary{cursor:pointer;font-weight:600}
+pre{overflow-x:auto;background:var(--navy);color:#e9ecff;padding:14px 16px;border-radius:10px;font-size:13px;line-height:1.6}
+.notes li{margin:6px 0;color:var(--mute)}
+.license{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:24px 28px}
+.license ul{color:var(--mute);padding-left:1.2em}
+footer{padding:40px 0 60px;color:var(--mute);font-size:14px;text-align:center;border-top:1px solid var(--line)}
+
+@media (max-width:820px){
+  nav.links{display:none}
+  header .wrap{justify-content:space-between}
+  .lang{margin-left:auto}
+  .steps,.install,.tables{grid-template-columns:1fr}
+  .feature,.features>.feature:nth-child(even){grid-template-columns:1fr;gap:22px}
+  .features>.feature:nth-child(even) .text{order:0}
+  .pair{grid-template-columns:1fr}
+  .hero{padding-top:48px}
+}
+@media (max-width:480px){.wrap{padding:0 16px}td:first-child{white-space:normal}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="32" height="32">SnipGo</a>
+    <nav class="links">
+      <a href="#features"><span lang="zh-Hant">功能</span><span lang="en">Features</span></a>
+      <a href="#shortcuts"><span lang="zh-Hant">快捷鍵</span><span lang="en">Shortcuts</span></a>
+      <a href="#install"><span lang="zh-Hant">安裝</span><span lang="en">Install</span></a>
+      <a href="#license"><span lang="zh-Hant">授權</span><span lang="en">License</span></a>
+      <a href="https://github.com/davislinyd/SnipGo">GitHub</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-set="zh" aria-pressed="true">中</button>
+      <button type="button" data-set="en" aria-pressed="false">EN</button>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+<div class="wrap">
+  <div class="hero">
+    <img class="icon" src="assets/icon.png" alt="SnipGo" width="112" height="112">
+    <h1><span lang="zh-Hant">截圖，直接進剪貼簿。</span><span lang="en">Snip. Go.</span></h1>
+    <p class="lead" lang="zh-Hant">SnipGo 是原生 macOS 截圖工具。按下 <kbd>⌘⇧2</kbd> 拖一下，原圖就已經在剪貼簿裡；縮放、換格式、標註、OCR、存檔，都是之後才需要的選項。</p>
+    <p class="lead" lang="en">SnipGo is a native macOS screenshot tool. Press <kbd>⌘⇧2</kbd>, drag, and the image is already on your clipboard. Resizing, format, annotation, OCR and saving are all optional, afterwards.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/davislinyd/SnipGo/releases/latest/download/SnipGo.dmg">⬇ <span lang="zh-Hant">下載 DMG</span><span lang="en">Download DMG</span></a>
+      <a class="btn" href="https://github.com/davislinyd/SnipGo">GitHub</a>
+    </div>
+    <p class="req"><span lang="zh-Hant">macOS 26 以上 · 已簽章並經 Apple 公證 · 免費，非商業授權</span><span lang="en">macOS 26 or later · Signed and notarized by Apple · Free, non-commercial license</span></p>
+    <div class="shot"><img src="assets/hero.webp" width="2400" height="1507" alt="SnipGo 原地標註畫面：像素風筆盒、圖層清單、箭頭、框線、螢光筆、編號章與馬賽克 · In-place annotation with the pixel-art tool dock and layer list"></div>
+  </div>
+
+  <div class="steps">
+    <div class="step"><b>1</b>
+      <h3 lang="zh-Hant">按快捷鍵</h3><h3 lang="en">Press the shortcut</h3>
+      <p lang="zh-Hant">畫面定格。拖曳選範圍、單擊選視窗，<kbd>⌘⇧1</kbd> 直接擷取整個螢幕。</p>
+      <p lang="en">The screen freezes. Drag for a region, click for a window, or <kbd>⌘⇧1</kbd> for the whole screen.</p></div>
+    <div class="step"><b>2</b>
+      <h3 lang="zh-Hant">已經在剪貼簿</h3><h3 lang="en">It's on the clipboard</h3>
+      <p lang="zh-Hant">放開滑鼠的瞬間，原圖已經複製好。直接到聊天或文件裡貼上即可。</p>
+      <p lang="en">The moment you release the mouse, the original image is copied. Just paste it anywhere.</p></div>
+    <div class="step"><b>3</b>
+      <h3 lang="zh-Hant">需要時再處理</h3><h3 lang="en">Refine only if needed</h3>
+      <p lang="zh-Hant">右下角的縮圖卡片提供縮放、格式、標註、OCR、存檔、暫存，全部有 <kbd>⌥</kbd> 快捷鍵。</p>
+      <p lang="en">A thumbnail card offers scaling, format, annotation, OCR, save and stash — each with an <kbd>⌥</kbd> shortcut.</p></div>
+  </div>
+</div>
+
+<section id="features">
+<div class="wrap">
+  <div class="kicker">FEATURES</div>
+  <h2><span lang="zh-Hant">每一步都在原地完成</span><span lang="en">Everything happens in place</span></h2>
+  <p style="color:var(--mute);max-width:720px" lang="zh-Hant">以下畫面都是 SnipGo 實機操作的截圖，示範內容是虛構的儀表板。</p>
+  <p style="color:var(--mute);max-width:720px" lang="en">Every image below is a real SnipGo screenshot; the dashboard being captured is fictional.</p>
+
+  <div class="features">
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">CAPTURE</div>
+      <h3><span lang="zh-Hant">框選、視窗、全螢幕</span><span lang="en">Region, window, full screen</span></h3>
+      <p lang="zh-Hant">按下 <kbd>⌘⇧2</kbd> 畫面定格，拖曳時即時顯示實際擷取的像素尺寸；單擊擷取游標下的視窗。<kbd>Esc</kbd> 或右鍵取消。</p>
+      <p lang="en">Press <kbd>⌘⇧2</kbd> to freeze the screen. While dragging, the size shows the exact pixels you will get; a single click captures the window under the cursor. <kbd>Esc</kbd> or right-click cancels.</p>
+    </div>
+    <figure><img src="assets/select.webp" width="1700" height="1000" loading="lazy" alt="拖曳框選並顯示 1040 × 620 尺寸 · Dragging a selection with its pixel size"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">PIXEL LOUPE</div>
+      <h3><span lang="zh-Hant">按住 ⌥，對準到像素</span><span lang="en">Hold ⌥ for pixel precision</span></h3>
+      <p lang="zh-Hant">放大鏡顯示游標附近 15×15 個原生像素與座標，不做內插；拖曳中會框出實際擷取的邊界，按鈕、圓角都能剛好切齊。</p>
+      <p lang="en">The loupe shows 15×15 native pixels around the cursor with coordinates and no interpolation. While dragging it outlines the exact capture edge, so buttons and rounded corners line up perfectly.</p>
+    </div>
+    <figure class="small"><img src="assets/loupe.webp" width="960" height="800" loading="lazy" alt="像素放大鏡對準長條圖圓角 · Pixel loupe on the rounded corner of a bar"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">THUMBNAIL CARD</div>
+      <h3><span lang="zh-Hant">不搶焦點的縮圖卡片</span><span lang="en">A card that never steals focus</span></h3>
+      <p lang="zh-Hant">截圖後右下角出現卡片，6 秒後自動消失（游標停留時暫停）。卡片不搶焦點，你可以繼續打字。</p>
+      <p lang="en">After each capture a card appears in the corner and fades after 6 seconds (paused while hovered). It never takes focus, so you can keep typing.</p>
+      <ul lang="zh-Hant"><li><kbd>⌥1</kbd>／<kbd>⌥2</kbd>／<kbd>⌥3</kbd>：以 100%／75%／50% 重新複製</li><li><kbd>⌥P</kbd>／<kbd>⌥J</kbd>：改為 PNG／JPG</li><li><kbd>⌥S</kbd> 存檔、<kbd>⌥A</kbd> 標註、<kbd>⌥O</kbd> OCR、<kbd>⌥K</kbd> 暫存</li></ul>
+      <ul lang="en"><li><kbd>⌥1</kbd> / <kbd>⌥2</kbd> / <kbd>⌥3</kbd>: re-copy at 100% / 75% / 50%</li><li><kbd>⌥P</kbd> / <kbd>⌥J</kbd>: switch to PNG / JPG</li><li><kbd>⌥S</kbd> save, <kbd>⌥A</kbd> annotate, <kbd>⌥O</kbd> OCR, <kbd>⌥K</kbd> stash</li></ul>
+    </div>
+    <figure class="small"><img src="assets/card.webp" width="688" height="784" loading="lazy" alt="縮圖卡片：已複製 PNG 1040 × 620 · Thumbnail card showing the copied image"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">ANNOTATE</div>
+      <h3><span lang="zh-Hant">原地標註，像素風筆盒</span><span lang="en">Annotate in place, with a pixel-art dock</span></h3>
+      <p lang="zh-Hant">截圖停在原本的位置直接標註，完成按 <kbd>Return</kbd> 複製。每個標註都是一個圖層，可重新選取、改色、改粗細、拖曳節點掰彎。</p>
+      <p lang="en">Annotate the capture right where it was taken and press <kbd>Return</kbd> to copy. Every mark is a layer you can reselect, recolor, resize or bend by dragging new nodes.</p>
+      <div class="tools"><span lang="zh-Hant">箭頭</span><span lang="zh-Hant">直線</span><span lang="zh-Hant">框線</span><span lang="zh-Hant">螢光筆</span><span lang="zh-Hant">聚光燈</span><span lang="zh-Hant">編號章</span><span lang="zh-Hant">文字</span><span lang="zh-Hant">馬賽克</span><span lang="en">Arrow</span><span lang="en">Line</span><span lang="en">Box</span><span lang="en">Highlighter</span><span lang="en">Spotlight</span><span lang="en">Counter</span><span lang="en">Text</span><span lang="en">Mosaic</span></div>
+    </div>
+    <figure><img src="assets/spotlight.webp" width="2116" height="1532" loading="lazy" alt="聚光燈凸顯發佈說明，旁邊有框線、箭頭與編號章 · Spotlight on the release notes with a box, arrow and counters"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">LAYERS &amp; GUIDES</div>
+      <h3><span lang="zh-Hant">圖層、群組、對齊輔助線</span><span lang="en">Layers, groups and alignment guides</span></h3>
+      <p lang="zh-Hant">移動標註時自動對齊其他標註與畫布的邊、中線，並以虛線提示；按住 <kbd>⌃</kbd> 暫時不對齊。圖層清單可拖曳排序、隱藏、刪除，<kbd>Shift</kbd>＋點擊組成群組整組移動。</p>
+      <p lang="en">Moving a mark snaps it to the edges and centers of other marks and the canvas, with dashed guides; hold <kbd>⌃</kbd> to move freely. Reorder, hide or delete in the layer list, and <kbd>Shift</kbd>-click to group marks that move together.</p>
+      <p lang="zh-Hant">捏合或 <kbd>⌘</kbd>＋捲動可放大到 800%，<kbd>⌘Z</kbd>／<kbd>⌘⇧Z</kbd> 復原重做。</p>
+      <p lang="en">Pinch or <kbd>⌘</kbd>-scroll to zoom up to 800%; <kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd> to undo and redo.</p>
+    </div>
+    <figure><img src="assets/align.webp" width="2116" height="1532" loading="lazy" alt="拖曳框線時出現對齊虛線 · Dashed alignment guides while dragging a box"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">OCR</div>
+      <h3><span lang="zh-Hant">文字辨識，繁中英文都行</span><span lang="en">Text recognition for Chinese and English</span></h3>
+      <p lang="zh-Hant">按 <kbd>⌥O</kbd> 在本機辨識繁體中文與英文並複製文字，不上傳任何資料。辨識結果可在「編輯文字」視窗修正後再覆寫剪貼簿；畫面有馬賽克時，辨識的是遮蔽後的影像。</p>
+      <p lang="en">Press <kbd>⌥O</kbd> to recognize Traditional Chinese and English on-device and copy the text — nothing is uploaded. Fix the result in the editor before it replaces the clipboard; with a mosaic applied, only the redacted image is read.</p>
+    </div>
+    <figure class="pair">
+      <img src="assets/ocr.webp" width="688" height="784" loading="lazy" alt="OCR 完成：已複製 142 字 · OCR finished: 142 characters copied">
+      <img src="assets/ocr-editor.webp" width="1152" height="896" loading="lazy" alt="編輯辨識文字視窗 · Editing the recognized text">
+    </figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">PICTURE-IN-PICTURE</div>
+      <h3><span lang="zh-Hant">暫存一張，貼進下一張</span><span lang="en">Stash one, drop it into the next</span></h3>
+      <p lang="zh-Hant">在卡片按 <kbd>⌥K</kbd> 暫存截圖（含標註），之後標註別張截圖時按 <kbd>⌘V</kbd> 貼上當子畫面，拖四角等比縮放；也能一鍵交換底圖。</p>
+      <p lang="en">Press <kbd>⌥K</kbd> on the card to stash a capture (annotations included). While annotating another one, <kbd>⌘V</kbd> drops it in as a picture-in-picture you can scale from the corners — or swap it to become the base image.</p>
+    </div>
+    <figure><img src="assets/pip.webp" width="2068" height="1142" loading="lazy" alt="把暫存的 DAU 卡片貼進圖表截圖 · A stashed card pasted into another capture"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">SHORTCUTS</div>
+      <h3><span lang="zh-Hant">快捷鍵隨你設定</span><span lang="en">Your shortcuts, your way</span></h3>
+      <p lang="zh-Hant">在選單列的「快捷鍵設定…」錄製新組合。想用 <kbd>⌘⇧3</kbd>／<kbd>⌘⇧4</kbd> 取代系統截圖？SnipGo 會偵測衝突並引導你到系統設定關閉。</p>
+      <p lang="en">Record new combinations from “Shortcut Settings…” in the menu bar. Want <kbd>⌘⇧3</kbd> / <kbd>⌘⇧4</kbd> to replace the system screenshot? SnipGo detects the conflict and points you to the right System Settings pane.</p>
+    </div>
+    <figure class="small"><img src="assets/shortcuts.webp" width="1072" height="794" loading="lazy" alt="快捷鍵設定視窗 · Shortcut settings window"></figure>
+  </div>
+  </div>
+</div>
+</section>
+
+<section id="shortcuts">
+<div class="wrap">
+  <div class="kicker">CHEAT SHEET</div>
+  <h2><span lang="zh-Hant">快捷鍵一覽</span><span lang="en">Keyboard shortcuts</span></h2>
+  <div class="tables">
+    <table>
+      <tr><th lang="zh-Hant">截圖與卡片</th><th lang="en">Capture &amp; card</th><th></th></tr>
+      <tr><td><kbd>⌘⇧2</kbd></td><td lang="zh-Hant">框選／視窗截圖</td><td lang="en">Region / window</td></tr>
+      <tr><td><kbd>⌘⇧1</kbd></td><td lang="zh-Hant">全螢幕截圖</td><td lang="en">Full screen</td></tr>
+      <tr><td><kbd>⌥</kbd></td><td lang="zh-Hant">框選時顯示像素放大鏡</td><td lang="en">Pixel loupe while selecting</td></tr>
+      <tr><td><kbd>⌥1</kbd> <kbd>⌥2</kbd> <kbd>⌥3</kbd></td><td lang="zh-Hant">100%／75%／50%</td><td lang="en">100% / 75% / 50%</td></tr>
+      <tr><td><kbd>⌥P</kbd> <kbd>⌥J</kbd></td><td>PNG／JPG</td></tr>
+      <tr><td><kbd>⌥S</kbd></td><td lang="zh-Hant">存到 ~/Pictures/SnipGo</td><td lang="en">Save to ~/Pictures/SnipGo</td></tr>
+      <tr><td><kbd>⌥A</kbd> <kbd>⌥O</kbd> <kbd>⌥K</kbd></td><td lang="zh-Hant">標註／OCR／暫存</td><td lang="en">Annotate / OCR / Stash</td></tr>
+      <tr><td><kbd>⌥E</kbd> <kbd>⌥W</kbd></td><td lang="zh-Hant">編輯文字／關閉卡片</td><td lang="en">Edit text / Close card</td></tr>
+    </table>
+    <table>
+      <tr><th lang="zh-Hant">標註</th><th lang="en">Annotation</th><th></th></tr>
+      <tr><td><kbd>Return</kbd> <kbd>⌘C</kbd></td><td lang="zh-Hant">完成並複製</td><td lang="en">Done and copy</td></tr>
+      <tr><td><kbd>⌘W</kbd></td><td lang="zh-Hant">放棄</td><td lang="en">Discard</td></tr>
+      <tr><td><kbd>⌘Z</kbd> <kbd>⌘⇧Z</kbd></td><td lang="zh-Hant">復原／重做</td><td lang="en">Undo / Redo</td></tr>
+      <tr><td><kbd>Shift</kbd></td><td lang="zh-Hant">角度固定 15°；點擊加入群組</td><td lang="en">Snap to 15°; click to group</td></tr>
+      <tr><td><kbd>⌃</kbd></td><td lang="zh-Hant">移動時暫時不對齊</td><td lang="en">Move without snapping</td></tr>
+      <tr><td><kbd>⌘</kbd>＋<span lang="zh-Hant">拖曳</span><span lang="en">drag</span></td><td lang="zh-Hant">直接移動標註</td><td lang="en">Move a mark directly</td></tr>
+      <tr><td><kbd>⌘V</kbd></td><td lang="zh-Hant">貼上暫存截圖</td><td lang="en">Paste the stashed capture</td></tr>
+      <tr><td><kbd>⌘=</kbd> <kbd>⌘-</kbd> <kbd>⌘0</kbd></td><td lang="zh-Hant">縮放／回到預設</td><td lang="en">Zoom / reset</td></tr>
+    </table>
+  </div>
+</div>
+</section>
+
+<section id="install">
+<div class="wrap">
+  <div class="kicker">INSTALL</div>
+  <h2><span lang="zh-Hant">三步驟開始使用</span><span lang="en">Get started in three steps</span></h2>
+  <ol class="install">
+    <li lang="zh-Hant"><b>下載</b> <a href="https://github.com/davislinyd/SnipGo/releases/latest/download/SnipGo.dmg">SnipGo.dmg</a>，打開後把 SnipGo 拖到「應用程式」。需要 macOS 26 以上。</li>
+    <li lang="en"><b>Download</b> <a href="https://github.com/davislinyd/SnipGo/releases/latest/download/SnipGo.dmg">SnipGo.dmg</a>, open it and drag SnipGo to Applications. Requires macOS 26 or later.</li>
+    <li lang="zh-Hant"><b>授權</b>：首次啟動依提示到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 SnipGo，然後重新啟動它。</li>
+    <li lang="en"><b>Allow</b>: on first launch, follow the prompt to System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording, allow SnipGo, then relaunch it.</li>
+    <li lang="zh-Hant"><b>開始截圖</b>：SnipGo 只出現在選單列。按 <kbd>⌘⇧2</kbd> 就能用；要開機啟動，請到「系統設定 → 一般 → 登入項目」加入。</li>
+    <li lang="en"><b>Snip</b>: SnipGo lives in the menu bar. Press <kbd>⌘⇧2</kbd>. To start it at login, add it under System Settings → General → Login Items.</li>
+  </ol>
+  <details>
+    <summary><span lang="zh-Hant">從原始碼建置</span><span lang="en">Build from source</span></summary>
+    <p lang="zh-Hant">需要 Xcode、<a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a> 與 Apple Development 簽章身分（在 <code>Config/Signing.local.xcconfig</code> 填入 <code>DEVELOPMENT_TEAM</code>）。</p>
+    <p lang="en">Requires Xcode, <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a> and an Apple Development signing identity (set <code>DEVELOPMENT_TEAM</code> in <code>Config/Signing.local.xcconfig</code>).</p>
+<pre>xcodegen generate
+xcodebuild -project SnipGo.xcodeproj -scheme SnipGo -configuration Release -derivedDataPath build build
+ditto build/Build/Products/Release/SnipGo.app /Applications/SnipGo.app</pre>
+  </details>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <div class="dialog">
+    <div class="who"><span lang="zh-Hant">▶ 小提醒</span><span lang="en">▶ Good to know</span></div>
+    <ul class="notes" style="margin:0;padding-left:1.2em" lang="zh-Hant">
+      <li style="color:#d9d6ea">原圖在標註前就已進剪貼簿，剪貼簿管理器可能留有未遮蔽的版本。</li>
+      <li style="color:#d9d6ea">馬賽克不保證不可還原，大字遮蔽後仍可能辨認；敏感內容貼出前請目視確認。</li>
+      <li style="color:#d9d6ea">貼到瀏覽器或 Electron App 時 JPG 會被轉成 PNG；要上傳 JPEG 檔請用「存檔」。</li>
+    </ul>
+    <ul class="notes" style="margin:0;padding-left:1.2em" lang="en">
+      <li style="color:#d9d6ea">The original image reaches the clipboard before you annotate, so clipboard managers may keep an unredacted copy.</li>
+      <li style="color:#d9d6ea">Mosaic is not guaranteed to be irreversible; large text may stay legible. Check sensitive content before sharing.</li>
+      <li style="color:#d9d6ea">Browsers and Electron apps convert pasted JPGs to PNG; use Save when you need a JPEG file.</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<section id="license">
+<div class="wrap">
+  <div class="kicker">LICENSE</div>
+  <h2><span lang="zh-Hant">免費使用，非商業授權</span><span lang="en">Free to use, non-commercial license</span></h2>
+  <div class="license">
+    <p lang="zh-Hant">SnipGo 採 <a href="https://polyformproject.org/licenses/noncommercial/1.0.0/">PolyForm Noncommercial 1.0.0</a> 或 <a href="https://polyformproject.org/licenses/internal-use/1.0.0/">PolyForm Internal Use 1.0.0</a> 雙授權，由你任選其一：</p>
+    <p lang="en">SnipGo is licensed under your choice of <a href="https://polyformproject.org/licenses/noncommercial/1.0.0/">PolyForm Noncommercial 1.0.0</a> or <a href="https://polyformproject.org/licenses/internal-use/1.0.0/">PolyForm Internal Use 1.0.0</a>:</p>
+    <ul lang="zh-Hant">
+      <li>個人、學習、研究、非營利組織：可自由使用、修改與散布。</li>
+      <li>公司內部使用（含營利公司）：可以，也可為內部需求修改，但不得對外散布。</li>
+      <li>不得販售或作為營利產品、付費服務的一部分。</li>
+      <li>散布或二次開發時，必須保留授權條款與 <code>Required Notice</code> 版權聲明，明確註明出處。</li>
+    </ul>
+    <ul lang="en">
+      <li>Personal, educational, research and non-profit use: use, modify and share freely.</li>
+      <li>Internal use inside any company, including for-profit ones: allowed, including internal modifications, but not redistribution.</li>
+      <li>No selling, and no use as part of a commercial product or paid service.</li>
+      <li>Anyone sharing the software or a derivative must keep the license terms and the <code>Required Notice</code> attribution.</li>
+    </ul>
+    <p style="color:var(--mute);font-size:14px"><span lang="zh-Hant">完整條款見 </span><span lang="en">Full terms: </span><a href="https://github.com/davislinyd/SnipGo/blob/main/LICENSE.md">LICENSE.md</a><span lang="zh-Hant">。像素字型 <a href="https://github.com/ACh-K/Cubic-11">俐方體11號</a> 依 SIL Open Font License 1.1 授權。</span><span lang="en">. The pixel font <a href="https://github.com/ACh-K/Cubic-11">Cubic 11</a> is licensed under the SIL Open Font License 1.1.</span></p>
+  </div>
+</div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">© 2026 Davis Lin · <a href="https://github.com/davislinyd/SnipGo">github.com/davislinyd/SnipGo</a></div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function set(lang) {
+    root.dataset.lang = lang;
+    root.lang = lang === 'zh' ? 'zh-Hant' : 'en';
+    document.querySelectorAll('.lang button').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.set === lang));
+    });
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('snipgo-lang'); } catch (e) {}
+  set(saved || (/^zh/i.test(navigator.language || '') ? 'zh' : 'en'));
+  document.querySelectorAll('.lang button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      set(b.dataset.set);
+      try { localStorage.setItem('snipgo-lang', b.dataset.set); } catch (e) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>

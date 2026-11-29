@@ -1,8 +1,14 @@
 # SnipGo
 
-自用的原生 macOS 截圖工具。按快捷鍵就直接截圖，原圖立刻進剪貼簿；之後的操作全部是選用的。
+原生 macOS 截圖工具。按快捷鍵就直接截圖，原圖立刻進剪貼簿；之後的操作全部是選用的。
 
-## 需求
+介紹頁：<https://davislinyd.github.io/SnipGo/>
+
+## 下載安裝
+
+從 [Releases](https://github.com/davislinyd/SnipGo/releases/latest) 下載 `SnipGo.dmg`（Developer ID 簽章並經 Apple 公證），打開後把 SnipGo 拖到「應用程式」。需要 macOS 26 以上。首次啟動的授權步驟見下方「建置與安裝」最後兩段。
+
+## 自行建置：需求
 
 - macOS 26 以上
 - Xcode、[XcodeGen](https://github.com/yonaskolb/XcodeGen)
@@ -101,12 +107,22 @@ SnipGo 只出現在選單列，不會自動開機啟動；需要的話在「系�
 
 其他限制見 [開發規格](docs/DEVELOPMENT_SPEC.md) 第 13 節。
 
+## 授權
+
+雙授權，任選其一（全文見 [LICENSE.md](LICENSE.md)）：
+
+- [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)：個人、學習、研究、非營利組織可自由使用、修改、散布。
+- [PolyForm Internal Use 1.0.0](https://polyformproject.org/licenses/internal-use/1.0.0/)：任何公司（含營利公司）可內部使用與修改，但不得對外散布。
+
+兩者都不允許販售或作為營利產品、付費服務的一部分。散布或二次開發時，必須保留授權條款與 `Required Notice: Copyright Davis Lin (https://github.com/davislinyd/SnipGo)`。
+
 ## 開發
 
 ```
 Core/    純邏輯 Swift package（座標、輸出管線、標註繪製、OCR 組字）
 App/     AppKit／SwiftUI App
-Tools/   黑箱回歸測試
+Tools/   黑箱回歸測試、發版腳本
+docs/    開發規格與介紹頁（GitHub Pages，main 的 /docs）
 ```
 
 ```sh
@@ -117,3 +133,21 @@ Tools/uitest/run.sh
 ```
 
 黑箱測試會控制滑鼠鍵盤約 6 分鐘，終端機需要輔助使用與螢幕錄製權限；執行時請勿操作，並關閉浮在最上層的通知或工具視窗。資源用量與物件釋放另行指定，見 `Tools/uitest/run.sh` 開頭說明。
+
+### 發版
+
+需要 Developer ID Application 憑證（在鑰匙圈）與一次性建立的公證憑證：
+
+```sh
+xcrun notarytool store-credentials snipgo-notary --key <AuthKey.p8> --key-id <Key ID> --issuer <Issuer ID>
+```
+
+先改 `project.yml` 的 `MARKETING_VERSION` 並 commit，工作樹乾淨時執行：
+
+```sh
+Tools/release.sh
+git tag v<版本> && git push origin v<版本>
+gh release create v<版本> build/release/SnipGo.dmg build/release/SnipGo.dmg.sha256
+```
+
+`Tools/release.sh` 建置 Release、以 Developer ID 簽章（Hardened Runtime、時間戳）、製作 DMG、送 Apple 公證並 staple，產物在 `build/release/`。公證 profile 名稱可用 `NOTARY_PROFILE` 覆寫。
