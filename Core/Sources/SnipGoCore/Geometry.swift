@@ -33,6 +33,21 @@ public enum Geometry {
             .intersection(CGRect(origin: .zero, size: imageSize))
     }
 
+    /// view 座標轉為像素邊界，取整方式與 `pixelRect` 相同，夾在影像範圍內。
+    public static func pixelPoint(_ point: CGPoint, viewSize: CGSize, imageSize: CGSize) -> CGPoint {
+        CGPoint(
+            x: min(max((point.x * imageSize.width / viewSize.width).rounded(), 0), imageSize.width),
+            y: min(max((point.y * imageSize.height / viewSize.height).rounded(), 0), imageSize.height))
+    }
+
+    /// 游標旁的浮動資訊（原點左上）：預設在右下，超出 `bounds` 的方向翻到另一側。
+    public static func calloutOrigin(size: CGSize, near cursor: CGPoint, offset: CGFloat, in bounds: CGRect) -> CGPoint {
+        var origin = CGPoint(x: cursor.x + offset, y: cursor.y + offset)
+        if origin.x + size.width > bounds.maxX { origin.x = cursor.x - size.width - offset }
+        if origin.y + size.height > bounds.maxY { origin.y = cursor.y - size.height - offset }
+        return origin
+    }
+
     /// 影像置中放進 `bounds`；`maxScale` 為每個像素最多佔幾個 point。
     public static func fitRect(_ imageSize: CGSize, in bounds: CGRect, maxScale: CGFloat) -> CGRect {
         let scale = min(maxScale, bounds.width / imageSize.width, bounds.height / imageSize.height)

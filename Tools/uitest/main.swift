@@ -403,6 +403,74 @@ func testOverlay() {
     } else { check("右鍵取消", false, "overlay 未出現") }
 }
 
+/// 只送 ⌥ 的按下或放開（系統會轉成 flagsChanged）。
+func optionKey(_ down: Bool) {
+    let e = CGEvent(keyboardEventSource: source, virtualKey: 58, keyDown: down)!
+    e.flags = down ? .maskAlternate : []
+    e.post(tap: .cghidEventTap)
+    pause(12)
+}
+func loupeValue() -> String? {
+    guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == "放大鏡" })
+    else { return nil }
+    return attribute(e, kAXValueAttribute) as? String
+}
+
+func testLoupe() {
+    requireFront()
+    closeOverlay()
+    guard openOverlay() != nil else { check("放大鏡 overlay", false); return }
+    defer { optionKey(false); closeOverlay() }
+    pause(250)
+    // winA 四色交點：左上紅、右上綠、左下藍、右下黃。
+    let corner = CGPoint(x: 500, y: 400)
+    mouse(.mouseMoved, corner); pause(300)
+    check("未按 ⌥ 時沒有放大鏡", elementFrame("放大鏡") == nil)
+    optionKey(true); pause(300)
+    guard let frame = elementFrame("放大鏡") else { check("按住 ⌥ 顯示放大鏡", false); return }
+    check("按住 ⌥ 顯示放大鏡", true, "\(frame)")
+    check("放大鏡在游標右下", frame.minX == corner.x + 14 && frame.minY == corner.y + 14, "\(frame)")
+    let expected = "\(Int((corner.x * S).rounded())), \(Int((corner.y * S).rounded()))"
+    check("放大鏡顯示像素座標", loupeValue() == expected, "\(loupeValue() ?? "nil") 預期 \(expected)")
+    if let shot = screenshot(frame, "loupe.png") {
+        // 15×15 格、每格 10pt，中心格索引 7。
+        func cell(_ i: Int, _ j: Int) -> [Int] { pixel(shot, Int((CGFloat(i) + 0.5) * 10 * S), Int((CGFloat(j) + 0.5) * 10 * S)) }
+        let samples = [cell(6, 6), cell(7, 6), cell(6, 7), cell(7, 7), cell(0, 0), cell(14, 14)]
+        let colors = [red, green, blue, yellow, red, yellow]
+        check("放大鏡逐像素放大", zip(samples, colors).allSatisfy { matches($0, $1, tolerance: 16) }, "\(samples)")
+    } else { check("放大鏡截圖", false) }
+
+    let edge = CGPoint(x: W - 20, y: H - 20)
+    mouse(.mouseMoved, edge, flags: .maskAlternate); pause(300)
+    let flipped = elementFrame("放大鏡")
+    check("靠近螢幕邊緣時翻到左上", flipped.map { $0.maxX <= edge.x - 14 && $0.maxY <= edge.y - 14 } == true, "\(flipped.map { "\($0)" } ?? "nil")")
+
+    let count = changeCount()
+    let end = regionEnd
+    mouse(.mouseMoved, regionStart, flags: .maskAlternate); pause(60)
+    mouse(.leftMouseDown, regionStart, flags: .maskAlternate); pause(40)
+    for i in 1...10 {
+        let t = CGFloat(i) / 10
+        mouse(.leftMouseDragged, CGPoint(x: regionStart.x + (end.x - regionStart.x) * t, y: regionStart.y + (end.y - regionStart.y) * t), flags: .maskAlternate)
+        pause(12)
+    }
+    pause(300)
+    let dragExpected = "\(Int((end.x * S).rounded())), \(Int((end.y * S).rounded()))"
+    check("拖曳中放大鏡跟著游標", loupeValue() == dragExpected, "\(loupeValue() ?? "nil") 預期 \(dragExpected)")
+    check("拖曳中仍顯示尺寸", hasText("\(Int(200 * S)) × \(Int(120 * S))"))
+    if let f = elementFrame("放大鏡") { screenshot(f, "loupe-drag.png") }
+    optionKey(false); pause(300)
+    check("放開 ⌥ 隱藏放大鏡", elementFrame("放大鏡") == nil)
+    optionKey(true); pause(200)
+    mouse(.leftMouseUp, end, flags: .maskAlternate)
+    let clip = clipboard(after: count)
+    check("⌥＋拖曳仍擷取正確範圍", clip.map { $0.image.width == Int(200 * S) && $0.image.height == Int(120 * S) } == true,
+          clip.map { "\($0.image.width)x\($0.image.height)" } ?? "剪貼簿無影像")
+    optionKey(false)
+    _ = waitFor(1500) { dialRect != nil }
+    pause(350)
+}
+
 func testRegionAndWindow() {
     for (label, a, b) in [("正向", regionStart, regionEnd), ("反向", regionEnd, regionStart)] {
         requireFront()
@@ -2401,7 +2469,7 @@ func run() {
     guard bringToFront() else { check("測試視窗取得焦點", false, "中止"); finish() }
     print("rss(start)=\(rss())")
     let tests: [(String, () -> Void)] = [
-        ("overlay", testOverlay), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
+        ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
         ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),

@@ -37,6 +37,33 @@ struct GeometryTests {
         #expect(rect == CGRect(x: 1, y: 0, width: 1999, height: 20))
     }
 
+    @Test func pixelPointMatchesPixelRectEdges() {
+        let view = CGSize(width: 1000, height: 800), image = CGSize(width: 2000, height: 1600)
+        let start = CGPoint(x: 10.3, y: 20.8), end = CGPoint(x: 110.6, y: 70.2)
+        let rect = Geometry.pixelRect(
+            for: Geometry.selectionRect(from: start, to: end, within: bounds), viewSize: view, imageSize: image)
+        #expect(Geometry.pixelPoint(start, viewSize: view, imageSize: image) == CGPoint(x: rect.minX, y: rect.minY))
+        #expect(Geometry.pixelPoint(end, viewSize: view, imageSize: image) == CGPoint(x: rect.maxX, y: rect.maxY))
+    }
+
+    @Test func pixelPointClampsToImage() {
+        let point = Geometry.pixelPoint(
+            CGPoint(x: -5, y: 900), viewSize: CGSize(width: 1000, height: 800), imageSize: CGSize(width: 2000, height: 1600))
+        #expect(point == CGPoint(x: 0, y: 1600))
+    }
+
+    @Test func calloutSitsBottomRightWhenItFits() {
+        let origin = Geometry.calloutOrigin(
+            size: CGSize(width: 100, height: 50), near: CGPoint(x: 300, y: 200), offset: 14, in: bounds)
+        #expect(origin == CGPoint(x: 314, y: 214))
+    }
+
+    @Test func calloutFlipsAwayFromEdges() {
+        let origin = Geometry.calloutOrigin(
+            size: CGSize(width: 100, height: 50), near: CGPoint(x: 950, y: 780), offset: 14, in: bounds)
+        #expect(origin == CGPoint(x: 836, y: 716))
+    }
+
     // AppKit 座標：原點在左下，y 向上。
     @Test func cornerOriginSitsAtBottomRightWithMargin() {
         let origin = Geometry.cornerOrigin(

@@ -14,10 +14,17 @@ final class SelectionView: NSView {
     private var cursor: CGPoint?
     private var dragStart: CGPoint?
     private var isDragging = false
+    /// 按住 ⌥ 時顯示放大鏡。
+    private var isMagnifying = false
     private lazy var badge: SizeBadge = {
         let badge = SizeBadge(rootView: BadgeLabel(text: ""))
         addSubview(badge)
         return badge
+    }()
+    private lazy var loupe: Loupe = {
+        let loupe = Loupe(image: snapshot.image)
+        addSubview(loupe)
+        return loupe
     }()
 
     init(snapshot: DisplaySnapshot, windows: [WindowInfo], onFinish: @escaping (SelectionResult) -> Void) {
@@ -38,6 +45,7 @@ final class SelectionView: NSView {
     func syncCursor() {
         guard let window else { return }
         cursor = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        isMagnifying = NSEvent.modifierFlags.contains(.option)
         refresh()
     }
 
@@ -100,6 +108,11 @@ final class SelectionView: NSView {
         if event.keyCode == UInt16(kVK_Escape) { onFinish(.cancelled) }
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        isMagnifying = event.modifierFlags.contains(.option)
+        refresh()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let selection = selectionToHighlight()
         // 拖出的區域是直角細框；hover 的視窗是圓角淡填色。
@@ -140,30 +153,49 @@ final class SelectionView: NSView {
 
     private func track(_ event: NSEvent) {
         cursor = convert(event.locationInWindow, from: nil)
+        // 游標從別的螢幕移過來時這個 view 收不到 flagsChanged。
+        isMagnifying = event.modifierFlags.contains(.option)
         NSCursor.crosshair.set()
         refresh()
     }
 
     private func refresh() {
         needsDisplay = true
-        updateBadge()
+        updateCallouts()
     }
 
-    /// 拖曳時顯示選取範圍、hover 時顯示視窗的像素尺寸。
-    private func updateBadge() {
-        guard let cursor, let size = isDragging ? selectionToHighlight()?.size : windowUnder(cursor)?.frame.size
-        else {
+    /// 拖曳時顯示選取範圍、hover 時顯示視窗的像素尺寸；按住 ⌥ 時放大鏡在尺寸上方，兩者一起避開螢幕邊緣。
+    private func updateCallouts() {
+        guard let cursor else {
             badge.isHidden = true
+            loupe.isHidden = true
             return
         }
-        badge.rootView = BadgeLabel(
-            text: "\(Int((size.width * snapshot.scale).rounded())) × \(Int((size.height * snapshot.scale).rounded()))")
-        let fitting = badge.fittingSize
-        var origin = CGPoint(x: cursor.x + 14, y: cursor.y + 14)
-        if origin.x + fitting.width > bounds.maxX { origin.x = cursor.x - fitting.width - 14 }
-        if origin.y + fitting.height > bounds.maxY { origin.y = cursor.y - fitting.height - 14 }
-        badge.frame = CGRect(origin: origin, size: fitting)
-        badge.isHidden = false
+        let size = isDragging ? selectionToHighlight()?.size : windowUnder(cursor)?.frame.size
+        if let size {
+            badge.rootView = BadgeLabel(
+                text: "\(Int((size.width * snapshot.scale).rounded())) × \(Int((size.height * snapshot.scale).rounded()))")
+        }
+        let badgeSize = size == nil ? CGSize.zero : badge.fittingSize
+        let loupeSize = isMagnifying ? Loupe.size : .zero
+        let gap: CGFloat = size != nil && isMagnifying ? 6 : 0
+        let origin = Geometry.calloutOrigin(
+            size: CGSize(
+                width: max(badgeSize.width, loupeSize.width), height: loupeSize.height + gap + badgeSize.height),
+            near: cursor, offset: 14, in: bounds)
+
+        if isMagnifying {
+            let imageSize = CGSize(width: snapshot.image.width, height: snapshot.image.height)
+            let selection = isDragging ? selectionToHighlight().map {
+                Geometry.pixelRect(for: $0, viewSize: bounds.size, imageSize: imageSize)
+            } : nil
+            loupe.show(
+                center: Geometry.pixelPoint(cursor, viewSize: bounds.size, imageSize: imageSize), selection: selection)
+            loupe.frame = CGRect(origin: origin, size: loupeSize)
+        }
+        loupe.isHidden = !isMagnifying
+        badge.frame = CGRect(origin: CGPoint(x: origin.x, y: origin.y + loupeSize.height + gap), size: badgeSize)
+        badge.isHidden = size == nil
     }
 
     private func selectionToHighlight() -> CGRect? {
@@ -198,4 +230,109 @@ private struct BadgeLabel: View {
 private final class SizeBadge: NSHostingView<BadgeLabel> {
     /// 滑鼠事件仍交給框選畫面。
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// 定格影像游標附近的原生像素，不內插放大；底部是像素座標。
+private final class Loupe: NSView {
+    private static let radius = 7
+    private static let cell: CGFloat = 10
+    private static let footer: CGFloat = 22
+    private static let side = CGFloat(radius * 2 + 1) * cell
+    static let size = CGSize(width: side, height: side + footer)
+
+    private let image: CGImage
+    /// 游標的像素邊界；以它為左上角的像素畫在正中央。
+    private var center = CGPoint.zero
+    /// 拖曳中會擷取的像素範圍。
+    private var selection: CGRect?
+
+    init(image: CGImage) {
+        self.image = image
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("放大鏡")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(center: CGPoint, selection: CGRect?) {
+        self.center = center
+        self.selection = selection
+        setAccessibilityValue(coordinates)
+        needsDisplay = true
+    }
+
+    private var coordinates: String { "\(Int(center.x)), \(Int(center.y))" }
+
+    /// 影像像素範圍在放大鏡內的位置。
+    private func cells(_ pixels: CGRect) -> CGRect {
+        let r = CGFloat(Self.radius)
+        return CGRect(
+            x: (pixels.minX - center.x + r) * Self.cell, y: (pixels.minY - center.y + r) * Self.cell,
+            width: pixels.width * Self.cell, height: pixels.height * Self.cell)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = CGFloat(Self.radius), cell = Self.cell
+        let grid = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8)
+
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        // 影像外的格子保持黑色。
+        NSColor.black.setFill()
+        bounds.fill()
+        let visible = CGRect(x: center.x - r, y: center.y - r, width: r * 2 + 1, height: r * 2 + 1)
+            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        if !visible.isEmpty, let pixels = image.cropping(to: visible) {
+            NSGraphicsContext.current?.imageInterpolation = .none
+            NSImage(cgImage: pixels, size: visible.size).draw(
+                in: cells(visible), from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        }
+
+        let lines = NSBezierPath()
+        for i in 1...(Self.radius * 2) {
+            let offset = CGFloat(i) * cell
+            lines.move(to: CGPoint(x: offset, y: 0))
+            lines.line(to: CGPoint(x: offset, y: Self.side))
+            lines.move(to: CGPoint(x: 0, y: offset))
+            lines.line(to: CGPoint(x: Self.side, y: offset))
+        }
+        lines.lineWidth = 0.5
+        NSColor.black.withAlphaComponent(0.25).setStroke()
+        lines.stroke()
+
+        if let selection {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: grid).addClip()
+            let outline = NSBezierPath(rect: cells(selection))
+            outline.lineWidth = 2
+            NSColor.controlAccentColor.setStroke()
+            outline.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        let target = cells(CGRect(x: center.x, y: center.y, width: 1, height: 1))
+        NSColor.black.setStroke()
+        NSBezierPath(rect: target.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        NSColor.white.setStroke()
+        NSBezierPath(rect: target.insetBy(dx: 0.5, dy: 0.5)).stroke()
+
+        let text = NSAttributedString(string: coordinates, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white,
+        ])
+        let textSize = text.size()
+        text.draw(at: CGPoint(
+            x: (bounds.width - textSize.width) / 2, y: Self.side + (Self.footer - textSize.height) / 2))
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.white.withAlphaComponent(0.8).setStroke()
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.5, yRadius: 7.5)
+        border.stroke()
+    }
 }
