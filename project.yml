@@ -48,6 +48,9 @@ targets:
     postBuildScripts:
       - name: Stamp Version
         basedOnDependencyAnalysis: false
+        # 宣告為輸入，建置系統才會等 Info.plist 產生完再執行；否則可能被之後產生的 Info.plist 蓋掉。
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
         script: |
           plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
           count=$(git -C "$SRCROOT" rev-list --count HEAD 2>/dev/null || echo 0)
