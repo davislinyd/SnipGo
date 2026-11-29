@@ -130,6 +130,19 @@ struct AnnotationRenderingTests {
         #expect(inked(CGRect(x: 0, y: 70, width: 200, height: 50)) == 0)
     }
 
+    @Test func emojiIsDrawnInColorCenteredOnItsPoint() throws {
+        let image = try render([.emoji("✅", at: CGPoint(x: 100, y: 60), size: 40)])
+        func isGreen(_ p: [UInt8]) -> Bool { p[1] > 150 && p[0] < 140 && p[2] < 140 }
+        let square = CGRect(x: 80, y: 40, width: 40, height: 40)
+        #expect(count(image, square, isGreen) > 600)
+        // 上下左右各偏不到一像素：四邊外側全白。
+        let outside = [
+            CGRect(x: 0, y: 0, width: 200, height: 39), CGRect(x: 0, y: 81, width: 200, height: 39),
+            CGRect(x: 0, y: 0, width: 79, height: 120), CGRect(x: 121, y: 0, width: 79, height: 120),
+        ]
+        #expect(outside.allSatisfy { count(image, $0) { !isWhite($0) } == 0 })
+    }
+
     /// 範圍內符合條件的像素數。
     func count(_ image: CGImage, _ rect: CGRect, _ match: ([UInt8]) -> Bool) -> Int {
         var count = 0

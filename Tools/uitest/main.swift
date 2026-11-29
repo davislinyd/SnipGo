@@ -1166,7 +1166,7 @@ func testAnnotate() {
     check("開啟標註時面板關閉", dialRect == nil)
     check("畫布以螢幕原尺寸顯示", abs(canvas.frame.width - 760) <= 1 && abs(canvas.frame.height - 270) <= 1, "\(canvas.frame)")
     check("畫布停在擷取原位", abs(canvas.frame.minX - textStart.x) <= 1 && abs(canvas.frame.minY - textStart.y) <= 1, "\(canvas.frame.origin)")
-    let names = ["選取", "箭頭", "直線", "框線", "螢光筆", "聚光燈", "編號章", "文字", "馬賽克", "紅色", "黃色", "綠色", "藍色",
+    let names = ["選取", "箭頭", "直線", "框線", "螢光筆", "聚光燈", "編號章", "文字", "表情", "馬賽克", "紅色", "黃色", "綠色", "藍色",
                  "實線", "虛線", "點線", "圖層", "復原", "重做", "放棄", "複製"]
     let places = names.compactMap { button($0).flatMap(center) }
     check("筆盒按鈕齊全且不蓋住畫布", places.count == names.count && places.allSatisfy { !canvas.frame.contains($0) }, "\(places.count)")
@@ -1371,6 +1371,8 @@ func testTools() {
     tap("螢光筆"); tap("黃色"); canvas.stroke((700, 140), (900, 140))
     canvas.stroke((700, 140), (700, 190))
     tap("編號章"); tap("紅色"); canvas.tapPixel(1000, 150); canvas.tapPixel(1100, 150)
+    // 放下 ❌ 後仍選取著，改點 ✅ 換掉它，再放大。
+    tap("表情"); tap("❌"); canvas.tapPixel(1300, 300); tap("✅"); slide("大小", 0.98)
     tap("文字"); tap("紅色")
     requireEditor()
     // 以字首搜尋選取系統下拉選單中的字型。
@@ -1402,6 +1404,10 @@ func testTools() {
     check("螢光筆半透明、連續兩筆都保留", isHighlight(pixel(out.image, 850, 140)) && isHighlight(pixel(out.image, 700, 180)),
           "\(pixel(out.image, 850, 140)) \(pixel(out.image, 700, 180))")
     check("編號章蓋兩個", isRedInk(pixel(out.image, 980, 150)) && isRedInk(pixel(out.image, 1080, 150)))
+    // 預設 32pt 只到 ±64px；放大後邊緣在 ±79px。
+    check("表情換成 ✅ 並放大", isGreenInk(pixel(out.image, 1240, 300)) && isGreenInk(pixel(out.image, 1300, 240))
+          && redInk(out.image, CGRect(x: 1230, y: 230, width: 140, height: 140)) == 0,
+          "\(pixel(out.image, 1240, 300)) \(pixel(out.image, 1300, 240))")
     let height = inkHeight(out.image, CGRect(x: 700, y: 240, width: 400, height: 135))
     check("字級放大生效", height > 55, "字高 \(height)px（預設約 30px）")
     check("聚光燈框內明亮、框外變暗", isPaper(pixel(out.image, 1300, 200)) && (90...140).contains(pixel(out.image, 300, 100)[0]),

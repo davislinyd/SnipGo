@@ -286,7 +286,7 @@ private extension Annotation {
         case .line(_, let style, _), .rectangle(_, let style): style.color
         case .highlight(_, let color, _), .step(_, let color, _): color
         case .text(_, _, let style, _): style.color
-        case .spotlight, .mosaic, .image: nil
+        case .spotlight, .emoji, .mosaic, .image: nil
         }
     }
 }

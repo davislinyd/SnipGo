@@ -104,6 +104,8 @@ public enum Renderer {
                     numbers[layer.id] ?? 0, at: center, color: color, diameter: size * unit, unit: unit, in: context)
             case .text(let string, let origin, let style, let colors):
                 drawText(string, at: origin, style: style, colors: colors, unit: unit, in: context)
+            case .emoji(let symbol, let center, let size):
+                drawEmoji(symbol, at: center, size: size * unit, in: context)
             case .mosaic(let rect):
                 drawMosaic(rect, of: source, block: mosaicBlock * unit, in: context)
             case .image(let picture, let rect):
@@ -357,6 +359,16 @@ public enum Renderer {
         let ink = CGColor(gray: color == .yellow ? 0.1 : 1, alpha: 1)
         let size = diameter * (number < 10 ? 0.58 : 0.46)
         let line = textLine(String(number), color: ink, font: CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)!)
+        let glyphs = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: center.x - glyphs.midX, y: center.y + glyphs.midY)
+        CTLineDraw(line, context)
+    }
+
+    private static func drawEmoji(_ symbol: String, at center: CGPoint, size: CGFloat, in context: CGContext) {
+        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, size, nil)
+        let line = textLine(symbol, color: CGColor(gray: 0, alpha: 1), font: font)
+        // 字形是邊長等於字級的正方形。
         let glyphs = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.textPosition = CGPoint(x: center.x - glyphs.midX, y: center.y + glyphs.midY)

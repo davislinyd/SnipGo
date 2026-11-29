@@ -74,6 +74,16 @@ struct AnnotationEditingTests {
         #expect(!hits(text, 25, 80))
     }
 
+    @Test func emojiIsASquareAroundItsCenter() {
+        let emoji = Annotation.emoji("✅", at: CGPoint(x: 50, y: 50), size: 32)
+        #expect(emoji.bounds(unit: 2) == CGRect(x: 18, y: 18, width: 64, height: 64))
+        // 角落也算，不像編號章是圓形。
+        #expect(emoji.hits(CGPoint(x: 80, y: 80), tolerance: 0, unit: 2, includingInterior: false))
+        #expect(!hits(emoji, 75, 50))
+        #expect(emoji.handles.isEmpty)
+        #expect(emoji.moved(by: CGVector(dx: 7, dy: 8)) == .emoji("✅", at: CGPoint(x: 57, y: 58), size: 32))
+    }
+
     @Test func movingShiftsEveryPoint() {
         let moved = line.moved(by: CGVector(dx: 5, dy: -3))
         #expect(moved.handles == [CGPoint(x: 5, y: -3), CGPoint(x: 105, y: -3), CGPoint(x: 105, y: 97)])

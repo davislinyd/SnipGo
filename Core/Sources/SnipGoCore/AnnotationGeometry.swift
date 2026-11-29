@@ -55,7 +55,7 @@ extension Annotation {
             return includingInterior || inner.isNull || !inner.contains(point)
         case .step(let center, _, let size):
             return hypot(point.x - center.x, point.y - center.y) <= size * unit / 2 + tolerance
-        case .text:
+        case .text, .emoji:
             return bounds(unit: unit).insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         // 不透明的圖，點內部一律算命中。
         case .image(_, let rect):
@@ -70,7 +70,7 @@ extension Annotation {
         case .highlight(let points, _, let width):
             Self.enclosing(points).insetBy(dx: -width * unit / 2, dy: -width * unit / 2)
         case .rectangle(let rect, _), .spotlight(let rect), .mosaic(let rect), .image(_, let rect): rect
-        case .step(let center, _, let size):
+        case .step(let center, _, let size), .emoji(_, let center, let size):
             CGRect(origin: center, size: .zero).insetBy(dx: -size * unit / 2, dy: -size * unit / 2)
         case .text(let string, let origin, let style, _):
             Renderer.textRect(string, at: origin, style: style, unit: unit)
@@ -86,7 +86,7 @@ extension Annotation {
                 CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
                 CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
             ]
-        case .highlight, .step, .text: []
+        case .highlight, .step, .text, .emoji: []
         }
     }
 
@@ -103,6 +103,7 @@ extension Annotation {
         case .step(let center, let color, let size): .step(at: shift(center), color: color, size: size)
         case .text(let string, let origin, let style, let colors):
             .text(string, at: shift(origin), style: style, colors: colors)
+        case .emoji(let symbol, let center, let size): .emoji(symbol, at: shift(center), size: size)
         case .mosaic(let rect): .mosaic(shift(rect))
         case .image(let picture, let rect): .image(picture, in: shift(rect))
         }
@@ -134,7 +135,7 @@ extension Annotation {
             return .image(picture, in: CGRect(
                 x: dx < 0 ? anchor.x - width : anchor.x, y: dy < 0 ? anchor.y - height : anchor.y,
                 width: width, height: height))
-        case .highlight, .step, .text: return self
+        case .highlight, .step, .text, .emoji: return self
         }
     }
 

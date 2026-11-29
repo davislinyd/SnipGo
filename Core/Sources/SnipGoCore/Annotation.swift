@@ -81,6 +81,8 @@ public enum Annotation: Equatable, Sendable {
     case step(at: CGPoint, color: AnnotationColor, size: CGFloat)
     /// `at` 是文字左上角；可含換行。`colors` 以外的字用 `style.color`。
     case text(String, at: CGPoint, style: TextStyle, colors: [TextColorRun] = [])
+    /// `at` 是中心；字串存一個完整字素（可含膚色、ZWJ 組合）。
+    case emoji(String, at: CGPoint, size: CGFloat)
     case mosaic(CGRect)
     /// 貼上的另一張截圖（子畫面），縮放時維持比例。
     case image(Backdrop, in: CGRect)

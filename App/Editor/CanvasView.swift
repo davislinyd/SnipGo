@@ -444,6 +444,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case .step:
             let style = model.style(of: .step)
             model.add(.step(at: target, color: style.color, size: style.size))
+        case .emoji:
+            let style = model.style(of: .emoji)
+            model.add(.emoji(style.emoji, at: target, size: style.size))
         case .text:
             model.selection = nil
             beginTextEditing(at: target)
@@ -497,6 +500,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case .spotlight: .spotlight(rect)
         case .mosaic: .mosaic(rect)
         case .step: .step(at: end, color: style.color, size: style.size)
+        case .emoji: .emoji(style.emoji, at: end, size: style.size)
         case .select, .text, .image: nil
         }
     }

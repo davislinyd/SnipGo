@@ -28,9 +28,32 @@ private extension AnnotationTool {
         case .spotlight: Self.lanternSprite
         case .step: Self.stampSprite
         case .text: Self.quillSprite
+        case .emoji: Self.smileSprite
         case .mosaic: Self.cubeSprite
         }
     }
+
+    /// 插在木柄上的笑臉圓牌：表情工具。
+    static let smileSprite: [String] = [
+        ".....kkkkkk.....",
+        "...kkhhhhaakk...",
+        "..khhhaaaaaask..",
+        ".khhaaaaaaaaask.",
+        ".khaakkaakkaask.",
+        "khaaakkaakkaaask",
+        "khaaaaaaaaaaaask",
+        "khaaaaaaaaaaaask",
+        "khakaaaaaaaakask",
+        "kaaakaaaaaakassk",
+        ".kaaakkkkkkaask.",
+        ".kaaaaaaaaaassk.",
+        "..kaaaaaaaassk..",
+        "...kkassssskk...",
+        ".....kkkkkk.....",
+        "......kyYk......",
+        ".....kyyYYk.....",
+        ".....kkkkkk.....",
+    ] + Array(repeating: "......ktbk......", count: 17)
 
     /// 指示手套：選取工具。
     static let gloveSprite: [String] = [

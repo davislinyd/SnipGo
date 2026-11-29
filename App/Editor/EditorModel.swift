@@ -3,7 +3,7 @@ import Observation
 import SnipGoCore
 
 enum AnnotationTool: CaseIterable {
-    case select, arrow, line, rectangle, highlight, spotlight, step, text, mosaic
+    case select, arrow, line, rectangle, highlight, spotlight, step, text, emoji, mosaic
     /// 只用於選取中的貼圖，不在筆盒中。
     case image
 
@@ -19,6 +19,7 @@ enum AnnotationTool: CaseIterable {
         case .spotlight: String(localized: "聚光燈")
         case .step: String(localized: "編號章")
         case .text: String(localized: "文字")
+        case .emoji: String(localized: "表情")
         case .mosaic: String(localized: "馬賽克")
         case .image: String(localized: "圖片")
         }
@@ -27,10 +28,13 @@ enum AnnotationTool: CaseIterable {
     var hasColor: Bool {
         switch self {
         case .arrow, .line, .rectangle, .highlight, .step, .text: true
-        case .select, .spotlight, .mosaic, .image: false
+        case .select, .spotlight, .emoji, .mosaic, .image: false
         }
     }
 }
+
+/// 表情工具可選的符號。
+let emojiChoices = ["✅", "❌", "⚠️", "❓", "👉", "👀", "💡", "🔥", "⭐️", "👍", "🎉", "❤️"]
 
 /// 一個工具的設定；各工具只用到其中幾項。寬度與大小以 point 計。
 struct ToolStyle: Equatable {
@@ -42,11 +46,13 @@ struct ToolStyle: Equatable {
     var alignment = TextAlign.left
     var hasBackground = false
     var hasBorder = false
+    var emoji = emojiChoices[0]
 
     static func initial(_ tool: AnnotationTool) -> ToolStyle {
         switch tool {
         case .highlight: ToolStyle(color: .yellow, width: 16)
         case .step: ToolStyle(size: 28)
+        case .emoji: ToolStyle(size: 32)
         default: ToolStyle()
         }
     }
@@ -304,6 +310,7 @@ extension Annotation {
         case .spotlight: .spotlight
         case .step: .step
         case .text: .text
+        case .emoji: .emoji
         case .mosaic: .mosaic
         case .image: .image
         }
@@ -329,6 +336,9 @@ extension Annotation {
             result.alignment = style.alignment
             result.hasBackground = style.hasBackground
             result.hasBorder = style.hasBorder
+        case .emoji(let symbol, _, let size):
+            result.emoji = symbol
+            result.size = size
         case .spotlight, .mosaic, .image:
             break
         }
@@ -345,6 +355,7 @@ extension Annotation {
         // 整段改色時局部顏色一併清除。
         case .text(let string, let origin, let old, let colors):
             .text(string, at: origin, style: style.text, colors: old.color == style.color ? colors : [])
+        case .emoji(_, let center, _): .emoji(style.emoji, at: center, size: style.size)
         case .spotlight, .mosaic, .image: self
         }
     }

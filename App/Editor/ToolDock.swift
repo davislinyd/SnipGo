@@ -85,6 +85,13 @@ struct ToolDock: View {
                     model.restyle { $0.hasBorder.toggle() }
                 }
             }
+        case .emoji:
+            HStack(spacing: pixelUnit) {
+                ForEach(emojiChoices, id: \.self) { symbol in
+                    emojiChoice(symbol)
+                }
+            }
+            slider("大小", \.size, 16...80)
         case .spotlight: PixelText(string: String(localized: "拖曳框出要打亮的範圍"))
         case .mosaic: PixelText(string: String(localized: "拖曳框出要遮蔽的範圍"))
         case .select: PixelText(string: String(localized: "點選標註即可移動或修改"))
@@ -127,6 +134,22 @@ struct ToolDock: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// 系統彩色 emoji，選取框與 `choice` 相同。
+    private func emojiChoice(_ symbol: String) -> some View {
+        let isSelected = model.style.emoji == symbol
+        return Button { model.restyle { $0.emoji = symbol } } label: {
+            Text(symbol)
+                .font(.system(size: 6 * pixelUnit))
+                .frame(width: 9 * pixelUnit, height: 9 * pixelUnit)
+                .background { if isSelected { PixelFrame() } }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(symbol)
+        .accessibilityLabel(symbol)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -240,6 +263,7 @@ struct ToolDock: View {
         case .select: Color(hex: 0xffdc66)
         case .spotlight: Color(hex: 0xffb84d)
         case .mosaic: Color(hex: 0x9fd8ff)
+        case .emoji: Color(hex: 0xff9ec7)
         default:
             Color(cgColor: (model.activeKind == tool ? model.style : model.style(of: tool)).color.cgColor)
         }
