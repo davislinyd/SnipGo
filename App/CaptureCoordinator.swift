@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 import Observation
 @preconcurrency import ScreenCaptureKit
 import SnipGoCore
@@ -7,10 +6,13 @@ import SnipGoCore
 @Observable
 final class CaptureCoordinator {
     private(set) var hotKeyErrors: [String] = []
+    private(set) var shortcuts = Dictionary(uniqueKeysWithValues: CaptureAction.allCases.map { ($0, $0.savedShortcut) })
 
     /// 定格與框選期間忽略新的截圖要求。
     private var isCapturing = false
     private let hotKeys = HotKeyCenter()
+    @ObservationIgnored private var hotKeyIDs: [CaptureAction: UInt32] = [:]
+    @ObservationIgnored private lazy var shortcutSettings = ShortcutSettingsController(coordinator: self)
     private let overlay = SelectionOverlayController()
     @ObservationIgnored private lazy var speedDial = SpeedDialController(hotKeys: hotKeys)
     private let editor = EditorController()
@@ -20,8 +22,7 @@ final class CaptureCoordinator {
     private var stash: Backdrop?
 
     func start() {
-        register(kVK_ANSI_2, name: "⌘⇧2") { [weak self] in self?.captureSelection() }
-        register(kVK_ANSI_1, name: "⌘⇧1") { [weak self] in self?.captureFullScreen() }
+        resumeHotKeys()
         Log.app.notice("launch: permission=\(PermissionGate.isGranted, privacy: .public) hotKeyErrors=\(self.hotKeyErrors.count, privacy: .public)")
         if !PermissionGate.isGranted { PermissionGate.showGuide() }
     }
@@ -159,9 +160,59 @@ final class CaptureCoordinator {
         Log.app.error("capture failed: \(error.localizedDescription, privacy: .public)")
     }
 
-    private func register(_ keyCode: Int, name: String, action: @escaping () -> Void) {
-        if hotKeys.register(keyCode: keyCode, modifiers: cmdKey | shiftKey, action: action) == nil {
-            hotKeyErrors.append("快捷鍵 \(name) 註冊失敗")
+    func shortcut(_ action: CaptureAction) -> Shortcut { shortcuts[action] ?? action.defaultShortcut }
+
+    func showShortcutSettings() { shortcutSettings.show() }
+
+    /// 錄製新組合期間暫停，否則按下目前的組合會直接截圖。
+    func pauseHotKeys() {
+        hotKeyIDs.values.forEach(hotKeys.unregister)
+        hotKeyIDs = [:]
+    }
+
+    func resumeHotKeys() {
+        pauseHotKeys()
+        var errors: [String] = []
+        for action in CaptureAction.allCases {
+            let shortcut = shortcut(action)
+            let handler: () -> Void = switch action {
+            case .selection: { [weak self] in self?.captureSelection() }
+            case .fullScreen: { [weak self] in self?.captureFullScreen() }
+            }
+            if let id = hotKeys.register(keyCode: Int(shortcut.keyCode), modifiers: shortcut.carbonModifiers, action: handler) {
+                hotKeyIDs[action] = id
+                // 系統的同組快捷鍵優先，註冊成功也收不到；系統關閉後即生效。
+                if shortcut.conflictsWithSystem { errors.append("快捷鍵 \(shortcut.symbol) 被系統快捷鍵佔用") }
+            } else {
+                errors.append("快捷鍵 \(shortcut.symbol) 註冊失敗")
+            }
         }
+        hotKeyErrors = errors
+    }
+
+    /// 失敗時保留原本的組合並回傳原因。
+    func apply(_ shortcut: Shortcut, for action: CaptureAction) -> String? {
+        guard shortcut.isAllowed else { return "需包含 ⌘ 或 ⌃" }
+        if let other = CaptureAction.allCases.first(where: { $0 != action && self.shortcut($0) == shortcut }) {
+            return "\(shortcut.symbol) 已用於「\(other.title)」"
+        }
+        let previous = shortcuts[action]
+        shortcuts[action] = shortcut
+        resumeHotKeys()
+        guard hotKeyIDs[action] != nil else {
+            shortcuts[action] = previous
+            resumeHotKeys()
+            return "\(shortcut.symbol) 已被其他 App 佔用"
+        }
+        action.save(shortcut)
+        return nil
+    }
+
+    func resetShortcuts() {
+        for action in CaptureAction.allCases {
+            shortcuts[action] = action.defaultShortcut
+            action.save(action.defaultShortcut)
+        }
+        resumeHotKeys()
     }
 }

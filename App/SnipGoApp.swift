@@ -1,3 +1,4 @@
+import SnipGoCore
 import SwiftUI
 
 @main
@@ -17,6 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator.start()
     }
+
+    /// 執行中再次開啟 App（Finder、Spotlight）時打開設定；選單列圖示被系統隱藏時也找得到。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        coordinator.showShortcutSettings()
+        return false
+    }
 }
 
 struct MenuContent: View {
@@ -25,13 +32,14 @@ struct MenuContent: View {
     var body: some View {
         // 快捷鍵由 HotKeyCenter 全域註冊，這裡只供顯示。
         Section {
-            Button("框選／視窗截圖", systemImage: "rectangle.dashed") { coordinator.captureSelection() }
-                .keyboardShortcut("2", modifiers: [.command, .shift])
-            Button("全螢幕截圖", systemImage: "display") { coordinator.captureFullScreen() }
-                .keyboardShortcut("1", modifiers: [.command, .shift])
+            Button(CaptureAction.selection.title, systemImage: "rectangle.dashed") { coordinator.captureSelection() }
+                .keyboardShortcut(coordinator.shortcut(.selection))
+            Button(CaptureAction.fullScreen.title, systemImage: "display") { coordinator.captureFullScreen() }
+                .keyboardShortcut(coordinator.shortcut(.fullScreen))
             ForEach(coordinator.hotKeyErrors, id: \.self) { Label($0, systemImage: "exclamationmark.triangle") }
         }
         Section {
+            Button("快捷鍵設定…", systemImage: "keyboard") { coordinator.showShortcutSettings() }
             Button("存檔資料夾…", systemImage: "folder") { FileSaver.chooseFolder() }
             Button("螢幕錄製權限…", systemImage: "lock.shield") { PermissionGate.showGuide() }
         }
@@ -49,4 +57,10 @@ struct MenuContent: View {
         let commit = info["SnipGoCommit"] as? String ?? "?"
         return "SnipGo \(short) (\(build) · \(commit))"
     }()
+}
+
+private extension View {
+    func keyboardShortcut(_ shortcut: Shortcut) -> some View {
+        keyboardShortcut(shortcut.keyEquivalent, modifiers: shortcut.eventModifiers)
+    }
 }
