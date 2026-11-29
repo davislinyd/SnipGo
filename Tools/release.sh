@@ -18,6 +18,7 @@ echo "SnipGo $VERSION ($(git rev-parse --short HEAD))"
 rm -rf "$OUT"
 xcodegen generate --quiet
 xcodebuild -project SnipGo.xcodeproj -scheme SnipGo -configuration Release -derivedDataPath "$OUT" \
+    -destination 'generic/platform=macOS' \
     CODE_SIGN_IDENTITY="Developer ID Application" OTHER_CODE_SIGN_FLAGS=--timestamp -quiet build
 
 codesign --verify --deep --strict "$APP"
