@@ -12,12 +12,15 @@ final class SelectionOverlayController {
     private var panels: [OverlayPanel] = []
     private var completion: ((SelectionResult) -> Void)?
 
-    func show(_ snapshots: [DisplaySnapshot], windows: [WindowInfo], completion: @escaping (SelectionResult) -> Void) {
+    func show(
+        _ snapshots: [DisplaySnapshot], windows: [WindowInfo], fullScreen: Bool,
+        completion: @escaping (SelectionResult) -> Void
+    ) {
         self.completion = completion
         for snapshot in snapshots {
             let panel = OverlayPanel(screen: snapshot.screen)
             let background = SnapshotView(image: snapshot.image)
-            let selection = SelectionView(snapshot: snapshot, windows: windows) { [weak self] in self?.finish($0) }
+            let selection = SelectionView(snapshot: snapshot, windows: windows, fullScreen: fullScreen) { [weak self] in self?.finish($0) }
             background.frame = NSRect(origin: .zero, size: snapshot.screen.frame.size)
             selection.frame = background.bounds
             background.addSubview(selection)

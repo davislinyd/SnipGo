@@ -9,6 +9,8 @@ final class SelectionView: NSView {
 
     private let snapshot: DisplaySnapshot
     private let windows: [WindowInfo]
+    /// ⌘⇧1：固定選取整個螢幕。
+    private let fullScreen: Bool
     private let onFinish: (SelectionResult) -> Void
 
     private var cursor: CGPoint?
@@ -16,6 +18,9 @@ final class SelectionView: NSView {
     private var isDragging = false
     /// 按住 ⌥ 時顯示放大鏡。
     private var isMagnifying = false
+    /// 按住空白鍵時改選整個螢幕。
+    private var isSpaceDown = false
+    private var wantsFullScreen: Bool { fullScreen || isSpaceDown }
     private lazy var badge: SizeBadge = {
         let badge = SizeBadge(rootView: BadgeLabel(text: ""))
         addSubview(badge)
@@ -27,9 +32,13 @@ final class SelectionView: NSView {
         return loupe
     }()
 
-    init(snapshot: DisplaySnapshot, windows: [WindowInfo], onFinish: @escaping (SelectionResult) -> Void) {
+    init(
+        snapshot: DisplaySnapshot, windows: [WindowInfo], fullScreen: Bool,
+        onFinish: @escaping (SelectionResult) -> Void
+    ) {
         self.snapshot = snapshot
         self.windows = windows
+        self.fullScreen = fullScreen
         self.onFinish = onFinish
         super.init(frame: .zero)
     }
@@ -58,6 +67,8 @@ final class SelectionView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        // 空白鍵狀態只有 key 視窗知道；仍按著時由 key repeat 接手。
+        isSpaceDown = false
         window?.makeKey()
         window?.makeFirstResponder(self)
         track(event)
@@ -89,7 +100,10 @@ final class SelectionView: NSView {
         track(event)
         guard let start = dragStart, let end = cursor else { return }
         dragStart = nil
-        if isDragging || Geometry.isDrag(from: start, to: end) {
+        if wantsFullScreen {
+            isDragging = false
+            onFinish(.region(snapshot, pixelRect: CGRect(x: 0, y: 0, width: snapshot.image.width, height: snapshot.image.height)))
+        } else if isDragging || Geometry.isDrag(from: start, to: end) {
             isDragging = false
             let pixels = Geometry.pixelRect(
                 for: Geometry.selectionRect(from: start, to: end, within: bounds), viewSize: bounds.size,
@@ -105,7 +119,19 @@ final class SelectionView: NSView {
     override func rightMouseDown(with event: NSEvent) { onFinish(.cancelled) }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == UInt16(kVK_Escape) { onFinish(.cancelled) }
+        switch Int(event.keyCode) {
+        case kVK_Escape: onFinish(.cancelled)
+        case kVK_Space:
+            isSpaceDown = true
+            refresh()
+        default: break
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard Int(event.keyCode) == kVK_Space else { return }
+        isSpaceDown = false
+        refresh()
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -115,8 +141,9 @@ final class SelectionView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let selection = selectionToHighlight()
-        // 拖出的區域是直角細框；hover 的視窗是圓角淡填色。
-        let radius = isDragging ? 0 : Self.windowRadius
+        // 拖出的區域是直角細框；hover 的視窗是圓角淡填色；整個螢幕是直角淡填色（外側細框會在螢幕外）。
+        let isRegion = isDragging && !wantsFullScreen
+        let radius = isDragging || wantsFullScreen ? 0 : Self.windowRadius
         let outline = selection.map { NSBezierPath(roundedRect: $0, xRadius: radius, yRadius: radius) }
 
         let dim = NSBezierPath(rect: bounds)
@@ -126,7 +153,7 @@ final class SelectionView: NSView {
         dim.fill()
 
         if let selection, let outline {
-            if isDragging {
+            if isRegion {
                 // 框在選取範圍外側，不蓋住要擷取的像素。
                 NSColor.black.withAlphaComponent(0.55).setStroke()
                 NSBezierPath(rect: selection.insetBy(dx: -1.5, dy: -1.5)).stroke()
@@ -171,7 +198,7 @@ final class SelectionView: NSView {
             loupe.isHidden = true
             return
         }
-        let size = isDragging ? selectionToHighlight()?.size : windowUnder(cursor)?.frame.size
+        let size = isDragging || wantsFullScreen ? selectionToHighlight()?.size : windowUnder(cursor)?.frame.size
         if let size {
             badge.rootView = BadgeLabel(
                 text: "\(Int((size.width * snapshot.scale).rounded())) × \(Int((size.height * snapshot.scale).rounded()))")
@@ -186,7 +213,7 @@ final class SelectionView: NSView {
 
         if isMagnifying {
             let imageSize = CGSize(width: snapshot.image.width, height: snapshot.image.height)
-            let selection = isDragging ? selectionToHighlight().map {
+            let selection = isDragging || wantsFullScreen ? selectionToHighlight().map {
                 Geometry.pixelRect(for: $0, viewSize: bounds.size, imageSize: imageSize)
             } : nil
             loupe.show(
@@ -200,6 +227,7 @@ final class SelectionView: NSView {
 
     private func selectionToHighlight() -> CGRect? {
         guard let cursor else { return nil }
+        if wantsFullScreen { return bounds }
         if let dragStart, isDragging {
             return Geometry.selectionRect(from: dragStart, to: cursor, within: bounds)
         }

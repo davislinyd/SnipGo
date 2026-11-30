@@ -115,6 +115,12 @@ let cmdShift: CGEventFlags = [.maskCommand, .maskShift]
 func selectionKey() { key(19, cmdShift) }
 func fullScreenKey() { key(18, cmdShift) }
 func escape() { key(53) }
+/// 只送空白鍵的按下或放開。
+func spaceKey(_ down: Bool) {
+    let e = CGEvent(keyboardEventSource: source, virtualKey: 49, keyDown: down)!
+    e.post(tap: .cghidEventTap)
+    pause(12)
+}
 func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left, flags: CGEventFlags = []) {
     let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button)!
     e.flags = flags
@@ -178,6 +184,13 @@ func drag(_ a: CGPoint, _ b: CGPoint) {
     mouse(.leftMouseUp, b)
 }
 func click(_ p: CGPoint) { mouse(.mouseMoved, p); pause(60); mouse(.leftMouseDown, p); pause(40); mouse(.leftMouseUp, p) }
+/// ⌘⇧1 後在游標處單擊，擷取游標所在螢幕。
+func captureFullScreen() {
+    fullScreenKey()
+    guard waitFor(3000, { overlayUp }) != nil else { return }
+    pause(250)
+    click(onMain { CGEvent(source: nil)!.location })
+}
 
 // MARK: - 影像
 
@@ -534,6 +547,14 @@ func testFullScreenKey() {
     park()
     let count = changeCount()
     fullScreenKey()
+    check("⌘⇧1 出現 overlay 且不立即擷取", waitFor(3000) { overlayUp } != nil && changeCount() == count)
+    pause(300)
+    let full = "\(Int(screen.frame.width * S)) × \(Int(H * S))"
+    mouse(.mouseMoved, CGPoint(x: 250, y: 250)); pause(300)
+    check("⌘⇧1 hover 視窗仍顯示整面尺寸", hasText(full))
+    screenshot(CGRect(x: 200, y: 200, width: 600, height: 400), "overlay-fullscreen.png")
+    // 拖曳也是擷取整個螢幕。
+    drag(CGPoint(x: 250, y: 250), CGPoint(x: 400, y: 350))
     guard let c = clipboard(after: count) else { check("⌘⇧1", false, "剪貼簿無影像"); return }
     check("⌘⇧1 整個螢幕像素尺寸", c.image.width == Int(screen.frame.width * S) && c.image.height == Int(H * S), "\(c.image.width)x\(c.image.height) \(c.ms)ms")
     check("⌘⇧1 內容位置正確", matches(pixel(c.image, Int(210 * S), Int(210 * S)), red))
@@ -545,10 +566,18 @@ func testFullScreenKey() {
     }
     press("關閉")
     let next = changeCount()
-    fullScreenKey()
+    captureFullScreen()
     guard let d = clipboard(after: next) else { check("淡出中截圖", false); return }
     let faded = [0.1, 0.5, 0.9].map { pixel(d.image, Int((current.minX + current.width * $0) * S), Int(current.midY * S)) }
     check("面板淡出途中截圖不入鏡", faded.allSatisfy { matches($0, gray) }, "\(faded)")
+
+    closeDial()
+    let last = changeCount()
+    fullScreenKey()
+    _ = waitFor(3000) { overlayUp }
+    pause(300)
+    escape()
+    check("⌘⇧1 Esc 取消不覆蓋剪貼簿", waitFor(1500) { !overlayUp } != nil && changeCount() == last)
 }
 
 // MARK: - Speed Dial
@@ -689,7 +718,7 @@ func testEncodingProgress() {
     pause(300)
     park()
     let count = changeCount()
-    fullScreenKey()
+    captureFullScreen()
     guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else {
         check("雜訊全螢幕截圖後出現面板", false); return
     }
@@ -721,7 +750,7 @@ func testDialLifetime() {
 
     park()
     let count = changeCount()
-    fullScreenKey()
+    captureFullScreen()
     _ = clipboard(after: count)
     check("全螢幕截圖後出現面板", waitFor(1500) { dialRect != nil } != nil)
     let gone = waitFor(9000) { dialRect == nil }
@@ -1089,7 +1118,7 @@ func testTextEditing() {
         textKey(7)
         let edited = editorValue
         count = changeCount()
-        fullScreenKey()
+        captureFullScreen()
         check("編輯中可截圖且視窗保留", clipboard(after: count) != nil && waitFor(1500) { windowRects(pid: snipPID, layer: 3).count == 2 } != nil && editorValue == edited)
         pause(400)
         if let card = windowRects(pid: snipPID, layer: 3).first(where: { $0.width == 280 }), let b = button("標註"), let p = center(b), card.contains(p) {
@@ -2034,7 +2063,7 @@ func testAnnotateFullScreen() {
     requireFront()
     park()
     var count = changeCount()
-    fullScreenKey()
+    captureFullScreen()
     guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { check("全螢幕截圖", false); return }
     pause(200)
     let size = CGSize(width: screen.frame.width * S, height: H * S)
@@ -2069,7 +2098,7 @@ func testZoom() {
     requireFront()
     park()
     var count = changeCount()
-    fullScreenKey()
+    captureFullScreen()
     guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { check("縮放：全螢幕截圖", false); return }
     pause(200)
     let size = CGSize(width: screen.frame.width * S, height: H * S)
@@ -2387,6 +2416,64 @@ func testFullScreenSpace() {
     pause(2000)
 }
 
+/// 框選中按住空白鍵改成整個螢幕，放開左鍵才擷取；放開空白鍵回到拖出的範圍。
+func testSpaceKey() {
+    let full = (Int(screen.frame.width * S), Int(H * S))
+    func isFull(_ c: Clip?) -> Bool { c.map { $0.image.width == full.0 && $0.image.height == full.1 } == true }
+    func size(_ c: Clip?) -> String { c.map { "\($0.image.width)x\($0.image.height)" } ?? "剪貼簿無影像" }
+    defer { spaceKey(false); closeOverlay() }
+
+    requireFront(); closeOverlay()
+    var count = changeCount()
+    guard openOverlay() != nil else { check("空白鍵 overlay", false); return }
+    pause(250)
+    mouse(.mouseMoved, CGPoint(x: 250, y: 250)); pause(200)
+    spaceKey(true); pause(300)
+    check("hover 按住空白鍵顯示整面尺寸", hasText("\(full.0) × \(full.1)"))
+    check("按住空白鍵不立即擷取", changeCount() == count)
+    click(CGPoint(x: 250, y: 250))
+    var clip = clipboard(after: count)
+    spaceKey(false)
+    check("hover 按住空白鍵單擊＝整個螢幕", isFull(clip), size(clip))
+    if let clip { check("空白鍵全螢幕 內容位置正確", matches(pixel(clip.image, Int(210 * S), Int(210 * S)), red)) }
+    _ = waitFor(1500) { dialRect != nil }; pause(350)
+
+    requireFront(); closeOverlay()
+    count = changeCount()
+    guard openOverlay() != nil else { check("空白鍵 overlay", false); return }
+    pause(250)
+    mouse(.mouseMoved, regionStart); pause(60); mouse(.leftMouseDown, regionStart); pause(40)
+    for i in 1...8 {
+        let t = CGFloat(i) / 8
+        mouse(.leftMouseDragged, CGPoint(x: regionStart.x + 200 * t, y: regionStart.y + 120 * t)); pause(16)
+    }
+    spaceKey(true); pause(300)
+    check("拖曳中按住空白鍵顯示整面尺寸", hasText("\(full.0) × \(full.1)"))
+    screenshot(CGRect(x: 200, y: 200, width: 600, height: 400), "overlay-space.png")
+    check("拖曳中按住空白鍵不立即擷取", changeCount() == count)
+    mouse(.leftMouseUp, regionEnd)
+    clip = clipboard(after: count)
+    spaceKey(false)
+    check("拖曳中按住空白鍵放開左鍵＝整個螢幕", isFull(clip), size(clip))
+    _ = waitFor(1500) { dialRect != nil }; pause(350)
+
+    requireFront(); closeOverlay()
+    count = changeCount()
+    guard openOverlay() != nil else { check("空白鍵 overlay", false); return }
+    pause(250)
+    mouse(.mouseMoved, regionStart); pause(60); mouse(.leftMouseDown, regionStart); pause(40)
+    for i in 1...8 {
+        let t = CGFloat(i) / 8
+        mouse(.leftMouseDragged, CGPoint(x: regionStart.x + 200 * t, y: regionStart.y + 120 * t)); pause(16)
+    }
+    spaceKey(true); pause(200); spaceKey(false); pause(300)
+    check("放開空白鍵回到拖出範圍的尺寸", hasText("\(Int(200 * S)) × \(Int(120 * S))"))
+    mouse(.leftMouseUp, regionEnd)
+    clip = clipboard(after: count)
+    check("放開空白鍵後擷取拖出的範圍", clip.map { $0.image.width == Int(200 * S) && $0.image.height == Int(120 * S) } == true, size(clip))
+    _ = waitFor(1500) { dialRect != nil }; pause(350)
+}
+
 func testLatency() {
     requireFront()
     var overlayTimes: [Int] = [], fullTimes: [Int] = []
@@ -2397,7 +2484,7 @@ func testLatency() {
     park()
     for _ in 0..<10 {
         let count = changeCount()
-        fullScreenKey()
+        captureFullScreen()
         if let c = clipboard(after: count) { fullTimes.append(c.ms) }
         pause(400)
     }
@@ -2418,7 +2505,7 @@ func testLatency() {
         pause(300)
     }
     report("延遲 ⌘⇧2→overlay", overlayTimes, limit: 150)
-    report("延遲 ⌘⇧1→可貼上", fullTimes, limit: 500)
+    report("延遲 ⌘⇧1 單擊→可貼上", fullTimes, limit: 500)
     report("延遲 放開→可貼上（區域）", regionTimes, limit: 300)
     report("延遲 放開→可貼上（視窗）", windowTimes, limit: 300)
 }
@@ -2527,7 +2614,7 @@ func mixedStep(_ i: Int) -> Bool {
     case 2: // 全螢幕 → 標註放棄
         park()
         let count = changeCount()
-        fullScreenKey()
+        captureFullScreen()
         guard clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil else { return false }
         pause(200)
         guard let canvas = openEditor(CGSize(width: screen.frame.width * S, height: H * S)) else { return false }
@@ -2552,7 +2639,7 @@ func testMemory() {
     print("INFO | 起始 footprint | \(String(format: "%.1f", usage().footprint))MB")
     let full = rounds(10, "全螢幕截圖") { _ in
         let count = changeCount()
-        fullScreenKey()
+        captureFullScreen()
         let ok = clipboard(after: count) != nil
         closeDial()
         return ok
@@ -2590,7 +2677,7 @@ func run() {
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
         ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
-        ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace),
+        ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace), ("space-key", testSpaceKey),
         ("latency", testLatency),
     ]
     let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery), ("progress", testEncodingProgress)]

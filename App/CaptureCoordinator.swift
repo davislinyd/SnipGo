@@ -27,7 +27,11 @@ final class CaptureCoordinator {
         if !PermissionGate.isGranted { PermissionGate.showGuide() }
     }
 
-    func captureSelection() {
+    func captureSelection() { showOverlay(fullScreen: false) }
+
+    func captureFullScreen() { showOverlay(fullScreen: true) }
+
+    private func showOverlay(fullScreen: Bool) {
         let started = ContinuousClock.now
         guard begin() else { return }
         let windows = ScreenCaptureService.selectableWindows()
@@ -39,29 +43,11 @@ final class CaptureCoordinator {
                 let snapshots = try await ScreenCaptureService.captureDisplays(
                     NSScreen.screens, content: content, excluding: excluded)
                 let captureMS = started.elapsedMS
-                overlay.show(snapshots, windows: windows) { result in
+                overlay.show(snapshots, windows: windows, fullScreen: fullScreen) { result in
                     self.handle(result, content: content)
                 }
                 CATransaction.flush()
                 Log.app.notice("freeze: content=\(contentMS, privacy: .public)ms capture=\(captureMS, privacy: .public)ms overlay=\(started.elapsedMS, privacy: .public)ms displays=\(snapshots.count, privacy: .public) windows=\(windows.count, privacy: .public)")
-            } catch {
-                isCapturing = false
-                fail(error)
-            }
-        }
-    }
-
-    func captureFullScreen() {
-        let started = ContinuousClock.now
-        guard let screen = NSScreen.underMouse, begin() else { return }
-        let excluded = speedDial.dismiss()
-        Task {
-            do {
-                let content = try await ScreenCaptureService.shareableContent()
-                let snapshot = try await ScreenCaptureService.captureDisplay(
-                    screen, content: content, excluding: excluded)
-                isCapturing = false
-                await deliver(snapshot.image, scale: snapshot.scale, at: snapshot.bounds.origin, since: started)
             } catch {
                 isCapturing = false
                 fail(error)
