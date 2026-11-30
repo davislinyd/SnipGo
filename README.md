@@ -133,7 +133,7 @@ docs/    開發規格與介紹頁（GitHub Pages，main 的 /docs）
 swift test --package-path Core
 xcodegen generate
 xcodebuild -project SnipGo.xcodeproj -scheme SnipGo -configuration Debug -derivedDataPath build build
-Tools/uitest/run.sh
+Tools/uitest/run.sh changed
 ```
 
-黑箱測試會控制滑鼠鍵盤約 6 分鐘，終端機需要輔助使用與螢幕錄製權限；執行時請勿操作，並關閉浮在最上層的通知或工具視窗。資源用量與物件釋放另行指定，見 `Tools/uitest/run.sh` 開頭說明。
+黑箱測試開發中用 `changed`（只跑與變更有關的項目），有失敗時用 `failed`（只重跑失敗與沒跑到的）；完整執行約 9 分鐘，只在發版前以 `CONFIG=Release` 跑一次。測試會控制滑鼠鍵盤，終端機需要輔助使用與螢幕錄製權限；執行時請勿操作，並關閉浮在最上層的通知或工具視窗。資源用量與物件釋放另行指定，見 `Tools/uitest/run.sh` 開頭說明。

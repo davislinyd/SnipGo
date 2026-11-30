@@ -158,7 +158,7 @@ Phase 0 量測後若目標不合理，先回報再修改本表。
 | 4 | 標註 | renderer 像素測試；復原／重做測試；預覽與匯出一致 |
 | 5 | 驗收、Release 建置、README | 第 10 節全部達成 |
 
-回歸測試：`swift test --package-path Core`；建置後執行 `Tools/uitest/run.sh`（控制滑鼠鍵盤約 6 分鐘，終端機需輔助使用與螢幕錄製權限；`CONFIG=Release` 測 Release 建置）。資源用量：`run.sh idle memory idle-after`；物件釋放（Debug）：`run.sh heap`。
+回歸測試：`swift test --package-path Core`；建置後執行 `Tools/uitest/run.sh changed`（只跑與變更有關的項目，對照表在 `run.sh`；新增程式檔或測試項目時一併更新），失敗後以 `run.sh failed` 只重跑失敗與沒跑到的；完整執行（不帶參數，約 9 分鐘）只在發版前以 `CONFIG=Release` 跑一次。測試會控制滑鼠鍵盤，終端機需輔助使用與螢幕錄製權限。資源用量：`run.sh idle memory idle-after`；物件釋放（Debug）：`run.sh heap`。
 
 Phase 2 結果（2026-11-27）：單元測試 17 項、黑箱測試 64 項通過。
 

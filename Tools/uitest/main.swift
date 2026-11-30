@@ -2721,8 +2721,6 @@ func foreignOverlays() -> [String] {
 
 func run() {
     pause(500)
-    guard bringToFront() else { check("測試視窗取得焦點", false, "中止"); finish() }
-    print("rss(start)=\(rss())")
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
@@ -2735,12 +2733,27 @@ func run() {
     // 第二個之後的參數指定只跑哪些項目；未指定則執行 tests 全部。
     let only = Set(CommandLine.arguments.dropFirst(2))
     let selected = only.isEmpty ? tests : (tests + optional).filter { only.contains($0.0) }
+    // 失敗與還沒跑的項目，供 run.sh failed 重跑；每項跑完就更新，中止或逾時也留得下來。
+    var unfinished = selected.map(\.0)
+    func saveUnfinished() {
+        try? unfinished.joined(separator: "\n").write(to: outDir.appending(path: "unfinished.txt"), atomically: true, encoding: .utf8)
+    }
+    saveUnfinished()
+    guard bringToFront() else { check("測試視窗取得焦點", false, "中止"); finish() }
+    print("rss(start)=\(rss())")
     for (name, test) in selected {
         for window in foreignOverlays() { print("WARN | \(name) 開始時有其他 App 的覆蓋視窗 | \(window)") }
+        let before = failures, start = Date()
         test()
+        print(String(format: "TIME | %@ | %.1fs", name, -start.timeIntervalSinceNow))
+        if failures == before { unfinished.removeAll { $0 == name } }
+        saveUnfinished()
     }
-    pause(7000)
-    print("rss(end, idle)=\(rss())")
+    // 閒置記憶體只在完整執行時量。
+    if only.isEmpty {
+        pause(7000)
+        print("rss(end, idle)=\(rss())")
+    }
     finish()
 }
 
