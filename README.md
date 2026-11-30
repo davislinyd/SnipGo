@@ -14,7 +14,7 @@
 
 - macOS 26 以上
 - Xcode、[XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- Apple Development 簽章身分（固定身分才能讓螢幕錄製權限在重新建置後保留）；同一台 Mac 也裝官方發版時，在 `Signing.local.xcconfig` 加 `CODE_SIGN_IDENTITY = Developer ID Application`，否則兩種簽章會互相蓋掉權限
+- Apple Development 簽章身分（固定身分才能讓螢幕錄製權限在重新建置後保留）；同一台 Mac 也裝官方版本時，在 `Signing.local.xcconfig` 加 `CODE_SIGN_IDENTITY = Developer ID Application`，否則兩種簽章會互相蓋掉權限
 
 ## 建置與安裝
 
@@ -123,7 +123,7 @@ SnipGo 只出現在選單列，不會自動開機啟動；需要的話在「系�
 ```
 Core/    純邏輯 Swift package（座標、輸出管線、標註繪製、OCR 組字）
 App/     AppKit／SwiftUI App
-Tools/   黑箱回歸測試、發版腳本
+Tools/   黑箱回歸測試
 docs/    開發規格與介紹頁（GitHub Pages，main 的 /docs）
 ```
 
@@ -135,27 +135,3 @@ Tools/uitest/run.sh
 ```
 
 黑箱測試會控制滑鼠鍵盤約 6 分鐘，終端機需要輔助使用與螢幕錄製權限；執行時請勿操作，並關閉浮在最上層的通知或工具視窗。資源用量與物件釋放另行指定，見 `Tools/uitest/run.sh` 開頭說明。
-
-### 發版
-
-需要 Developer ID Application 憑證（在鑰匙圈）、一次性建立的公證憑證，以及 Sparkle 更新簽章私鑰（已用 `generate_keys` 存在發版機的鑰匙圈，公鑰在 `App/Info.plist`）：
-
-```sh
-xcrun notarytool store-credentials snipgo-notary --key <AuthKey.p8> --key-id <Key ID> --issuer <Issuer ID>
-```
-
-私鑰遺失就無法再發出使用者能自動安裝的更新，請備份（`generate_keys` 在 `build/SourcePackages/artifacts/sparkle/Sparkle/bin/`，解析套件後才有）：
-
-```sh
-generate_keys -x sparkle-private-key   # 匯出；換機時 generate_keys -f sparkle-private-key 匯入
-```
-
-先改 `project.yml` 的 `MARKETING_VERSION` 並 commit，工作樹乾淨時執行：
-
-```sh
-Tools/release.sh
-git tag v<版本> && git push origin v<版本>
-gh release create v<版本> build/release/SnipGo.dmg build/release/SnipGo.dmg.sha256 build/release/appcast.xml
-```
-
-`Tools/release.sh` 建置 Release、以 Developer ID 簽章（Hardened Runtime、時間戳，含 Sparkle 內嵌元件）、製作 DMG、送 Apple 公證並 staple，再以 EdDSA 簽 DMG 產生 `appcast.xml`，產物在 `build/release/`。App 讀最新 Release 的 `appcast.xml`，所以它必須和 DMG 一起上傳。公證 profile 名稱可用 `NOTARY_PROFILE` 覆寫。

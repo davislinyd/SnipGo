@@ -3,6 +3,12 @@
 # 需要：鑰匙圈中的 Developer ID Application 憑證、Sparkle EdDSA 私鑰（generate_keys 產生，公鑰在 App/Info.plist），以及
 #   xcrun notarytool store-credentials snipgo-notary --key <AuthKey.p8> --key-id <ID> --issuer <Issuer>
 # NOTARY_PROFILE 可覆寫 profile 名稱。
+# Sparkle 私鑰遺失就無法再發出可自動安裝的更新，請備份：generate_keys -x sparkle-private-key（換機時 -f 匯入）；
+#   generate_keys 在 build/SourcePackages/artifacts/sparkle/Sparkle/bin/，解析套件後才有。
+# 流程：先改 project.yml 的 MARKETING_VERSION 並 commit，執行本腳本，然後
+#   git tag v<版本> && git push origin v<版本>
+#   gh release create v<版本> build/release/SnipGo.dmg build/release/SnipGo.dmg.sha256 build/release/appcast.xml
+# App 讀最新 Release 的 appcast.xml，所以它必須和 DMG 一起上傳。
 set -eu
 cd "$(dirname "$0")/.."
 PROFILE="${NOTARY_PROFILE:-snipgo-notary}"
