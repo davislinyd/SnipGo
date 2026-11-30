@@ -740,21 +740,24 @@ func testEncodingProgress() {
 
 func testDialLifetime() {
     requireFront()
+    // run.sh 以 DIAL_SECONDS 指定停留秒數，App 應限制在 2–10。
+    let seconds = min(max(ProcessInfo.processInfo.environment["DIAL_SECONDS"].flatMap { Int($0) } ?? 6, 2), 10)
+    let limit = seconds * 1000 + 900
     guard captureRegion(regionStart, regionEnd) != nil, let rect = dialRect else { check("面板出現", false); return }
     mouse(.mouseMoved, CGPoint(x: rect.midX, y: rect.maxY - 8))
-    pause(8000)
-    check("游標停在面板上超過 6 秒不消失", dialRect != nil)
+    pause(limit + 1100)
+    check("游標停在面板上超過 \(seconds) 秒不消失", dialRect != nil)
     park()
-    let left = waitFor(9000) { dialRect == nil }
-    check("移開後繼續倒數並消失", left.map { $0 > 1000 && $0 < 6900 } ?? false, "\(left ?? -1)ms")
+    let left = waitFor(limit + 2100) { dialRect == nil }
+    check("移開後繼續倒數並消失", left.map { $0 > 1000 && $0 < limit } ?? false, "\(left ?? -1)ms")
 
     park()
     let count = changeCount()
     captureFullScreen()
     _ = clipboard(after: count)
     check("全螢幕截圖後出現面板", waitFor(1500) { dialRect != nil } != nil)
-    let gone = waitFor(9000) { dialRect == nil }
-    check("未操作約 6 秒消失", gone.map { $0 > 5400 && $0 < 6900 } ?? false, "\(gone ?? -1)ms")
+    let gone = waitFor(limit + 2100) { dialRect == nil }
+    check("未操作約 \(seconds) 秒消失", gone.map { $0 > seconds * 1000 - 600 && $0 < limit } ?? false, "\(gone ?? -1)ms")
 
     if captureRegion(regionStart, regionEnd) != nil, dialRect != nil {
         press("關閉")
@@ -2249,7 +2252,7 @@ func testMenuBar() {
     func menuItem(_ title: String) -> AXUIElement? {
         find(app) { attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole && attribute($0, kAXTitleAttribute) as? String == title }
     }
-    let titles = ["框選／視窗截圖", "全螢幕截圖", "快捷鍵設定…", "存檔資料夾…", "螢幕錄製權限…", "檢查更新…", "結束 SnipGo"]
+    let titles = ["框選／視窗截圖", "全螢幕截圖", "快捷鍵設定…", "存檔資料夾…", "縮圖卡片停留時間", "螢幕錄製權限…", "檢查更新…", "結束 SnipGo"]
     let missing = titles.filter { menuItem($0) == nil }
     check("選單項目齊全", missing.isEmpty, "缺少 \(missing)")
     let shortcuts = titles.prefix(2).map { menuItem($0).flatMap { attribute($0, kAXMenuItemCmdCharAttribute) as? String } ?? "-" }

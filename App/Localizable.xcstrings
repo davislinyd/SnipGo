@@ -81,6 +81,22 @@
         }
       }
     },
+    "%lld 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld seconds"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 秒"
+          }
+        }
+      }
+    },
     "SnipGo 已取得螢幕錄製權限" : {
       "localizations" : {
         "en" : {
@@ -1241,6 +1257,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯辨識文字"
+          }
+        }
+      }
+    },
+    "縮圖卡片停留時間" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Card Duration"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "縮圖卡片停留時間"
           }
         }
       }

@@ -5,7 +5,9 @@ import SwiftUI
 
 /// 螢幕右下角的浮動面板，不搶焦點；以滑鼠或顯示期間暫時註冊的 ⌥ 全域快捷鍵操作。
 final class SpeedDialController {
-    private static let lifetime = Duration.seconds(6)
+    static let lifetimeKey = "dialSeconds"
+    static let lifetimeRange = 2...10
+    static let defaultLifetime = 6
     private static let margin: CGFloat = 16
     private static let slide: CGFloat = 24
 
@@ -133,10 +135,17 @@ final class SpeedDialController {
         }
     }
 
+    /// 偏好設定可被 `defaults write` 或啟動參數寫入任意值，讀取時限制在範圍內。
+    private static var lifetime: Int {
+        guard UserDefaults.standard.object(forKey: lifetimeKey) != nil else { return defaultLifetime }
+        let seconds = UserDefaults.standard.integer(forKey: lifetimeKey)
+        return min(max(seconds, lifetimeRange.lowerBound), lifetimeRange.upperBound)
+    }
+
     /// 游標停在面板上或正在辨識文字時暫停倒數。
     private func startCountdown(for panel: NSPanel, session: CaptureSession) {
         countdown = Task { [weak self, weak panel, weak session] in
-            var remaining = Self.lifetime
+            var remaining = Duration.seconds(Self.lifetime)
             var last = ContinuousClock.now
             while remaining > .zero {
                 try? await Task.sleep(for: min(remaining, .milliseconds(200)))

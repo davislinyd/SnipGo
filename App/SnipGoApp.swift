@@ -34,6 +34,7 @@ struct MenuContent: View {
     let coordinator: CaptureCoordinator
     let updater: Updater
     @State private var language = AppLanguage.current
+    @AppStorage(SpeedDialController.lifetimeKey) private var dialSeconds = SpeedDialController.defaultLifetime
 
     var body: some View {
         // 快捷鍵由 HotKeyCenter 全域註冊，這裡只供顯示。
@@ -47,6 +48,10 @@ struct MenuContent: View {
         Section {
             Button("快捷鍵設定…", systemImage: "keyboard") { coordinator.showShortcutSettings() }
             Button("存檔資料夾…", systemImage: "folder") { FileSaver.chooseFolder() }
+            Picker("縮圖卡片停留時間", systemImage: "timer", selection: $dialSeconds) {
+                ForEach(SpeedDialController.lifetimeRange, id: \.self) { Text("\($0) 秒") }
+            }
+            .pickerStyle(.menu)
             Button("螢幕錄製權限…", systemImage: "lock.shield") { PermissionGate.showGuide() }
             // 語言名稱一律顯示原文。
             Picker("語言", systemImage: "globe", selection: $language) {
