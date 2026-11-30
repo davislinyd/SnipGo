@@ -2252,9 +2252,11 @@ func testMenuBar() {
     func menuItem(_ title: String) -> AXUIElement? {
         find(app) { attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole && attribute($0, kAXTitleAttribute) as? String == title }
     }
-    let titles = ["框選／視窗截圖", "全螢幕截圖", "快捷鍵設定…", "存檔資料夾…", "縮圖卡片停留時間", "螢幕錄製權限…", "檢查更新…", "結束 SnipGo"]
+    let titles = ["框選／視窗截圖", "全螢幕截圖", "設定…", "檢查更新…", "結束 SnipGo"]
     let missing = titles.filter { menuItem($0) == nil }
     check("選單項目齊全", missing.isEmpty, "缺少 \(missing)")
+    let moved = ["快捷鍵設定…", "存檔資料夾…", "縮圖卡片停留時間", "螢幕錄製權限…", "語言"].filter { menuItem($0) != nil }
+    check("設定項目不在選單", moved.isEmpty, "仍有 \(moved)")
     let shortcuts = titles.prefix(2).map { menuItem($0).flatMap { attribute($0, kAXMenuItemCmdCharAttribute) as? String } ?? "-" }
     check("選單顯示快捷鍵", shortcuts == ["2", "1"], "\(shortcuts)")
     let version = find(app) {
@@ -2268,17 +2270,17 @@ func testMenuBar() {
 }
 
 /// 在深淺交錯的測試背景上擷取各畫面，供目視檢查（需指定名稱才執行）。
-// MARK: - 快捷鍵設定
+// MARK: - 設定視窗
 
 /// 設定視窗不在 AXWindows 裡，只能從焦點視窗取得。
 func settingsWindow() -> AXUIElement? {
     guard let w = attribute(AXUIElementCreateApplication(snipPID), kAXFocusedWindowAttribute) else { return nil }
     let window = w as! AXUIElement
-    return attribute(window, kAXTitleAttribute) as? String == "快捷鍵設定" ? window : nil
+    return attribute(window, kAXTitleAttribute) as? String == "設定" ? window : nil
 }
 var settingsOpen: Bool { windowRects(pid: snipPID, layer: 3).contains { $0.width == 440 } }
 /// 再次開啟執行中的 App 會打開設定視窗（選單列圖示在測試中讀不到，見規格 §14）。
-func openShortcutSettings() -> AXUIElement? {
+func openSettings() -> AXUIElement? {
     if let w = settingsWindow() { return w }
     guard let url = snip.bundleURL else { return nil }
     let open = Process()
@@ -2306,13 +2308,21 @@ func settingsButton(_ title: String) -> AXUIElement? {
     }
 }
 
+var settingsPopUps: Int {
+    func count(_ e: AXUIElement) -> Int {
+        let children = attribute(e, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        return (attribute(e, kAXRoleAttribute) as? String == kAXMenuButtonRole ? 1 : 0) + children.map(count).reduce(0, +)
+    }
+    return settingsWindow().map(count) ?? 0
+}
+
 func testShortcuts() {
     requireFront()
     let custom: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
     // 前一項留下的縮圖卡片會攔走 ⌥ 鍵。
     _ = waitFor(8000) { dialRect == nil }
-    guard openShortcutSettings() != nil, let recorder = settingsButton("⌘⇧2") else {
-        check("開啟快捷鍵設定", false); escape(); return
+    guard openSettings() != nil, let recorder = settingsButton("⌘⇧2") else {
+        check("開啟設定", false); escape(); return
     }
     if let w = settingsWindow(), let p = attribute(w, kAXPositionAttribute), let s = attribute(w, kAXSizeAttribute) {
         var point = CGPoint.zero, size = CGSize.zero
@@ -2320,6 +2330,11 @@ func testShortcuts() {
         AXValueGetValue(s as! AXValue, .cgSize, &size)
         screenshot(CGRect(origin: point, size: size), "shortcuts.png")
     }
+    let labels = ["存檔資料夾", "縮圖卡片停留時間", "語言", "螢幕錄製權限"]
+    let missing = labels.filter { !settingsText($0) }
+    check("設定項目齊全", missing.isEmpty, "缺少 \(missing)")
+    check("停留時間與語言可選", settingsPopUps == 2, "下拉選單 \(settingsPopUps) 個")
+    check("變更資料夾按鈕", settingsButton("變更…") != nil)
     AXUIElementPerformAction(recorder, kAXPressAction as CFString)
     _ = waitFor(1000) { settingsButton("請按下新組合…") != nil }
     check("進入錄製", settingsButton("請按下新組合…") != nil)
@@ -2345,7 +2360,7 @@ func testShortcuts() {
     check("舊組合失效", waitFor(1200) { overlayUp } == nil)
     closeOverlay()
 
-    guard openShortcutSettings() != nil, let reset = settingsButton("還原預設") else { check("再次開啟設定", false); return }
+    guard openSettings() != nil, let reset = settingsButton("還原預設") else { check("再次開啟設定", false); return }
     AXUIElementPerformAction(reset, kAXPressAction as CFString)
     check("還原預設", waitFor(1000) { settingsButton("⌘⇧2") != nil } != nil)
     if let w = settingsWindow(), let close = attribute(w, kAXCloseButtonAttribute) {

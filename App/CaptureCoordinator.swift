@@ -12,7 +12,7 @@ final class CaptureCoordinator {
     private var isCapturing = false
     private let hotKeys = HotKeyCenter()
     @ObservationIgnored private var hotKeyIDs: [CaptureAction: UInt32] = [:]
-    @ObservationIgnored private lazy var shortcutSettings = ShortcutSettingsController(coordinator: self)
+    @ObservationIgnored private lazy var settings = SettingsController(coordinator: self)
     private let overlay = SelectionOverlayController()
     @ObservationIgnored private lazy var speedDial = SpeedDialController(hotKeys: hotKeys)
     private let editor = EditorController()
@@ -148,7 +148,7 @@ final class CaptureCoordinator {
 
     func shortcut(_ action: CaptureAction) -> Shortcut { shortcuts[action] ?? action.defaultShortcut }
 
-    func showShortcutSettings() { shortcutSettings.show() }
+    func showSettings() { settings.show() }
 
     /// 錄製新組合期間暫停，否則按下目前的組合會直接截圖。
     func pauseHotKeys() {

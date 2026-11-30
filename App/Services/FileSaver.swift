@@ -2,7 +2,7 @@ import AppKit
 import SnipGoCore
 
 enum FileSaver {
-    private static let folderKey = "saveFolder"
+    static let folderKey = "saveFolder"
 
     static var folder: URL {
         if let path = UserDefaults.standard.string(forKey: folderKey) {

@@ -6,11 +6,6 @@ enum PermissionGate {
     static func showGuide() {
         NSApp.activate()
         let alert = NSAlert()
-        if isGranted {
-            alert.messageText = String(localized: "SnipGo 已取得螢幕錄製權限")
-            alert.runModal()
-            return
-        }
         alert.messageText = String(localized: "SnipGo 需要螢幕錄製權限")
         alert.informativeText = String(localized: "到「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」開啟 SnipGo，然後重新啟動 SnipGo。")
         alert.addButton(withTitle: String(localized: "打開系統設定"))

@@ -97,22 +97,6 @@
         }
       }
     },
-    "SnipGo 已取得螢幕錄製權限" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SnipGo has screen recording permission"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SnipGo 已取得螢幕錄製權限"
-          }
-        }
-      }
-    },
     "SnipGo 需要螢幕錄製權限" : {
       "localizations" : {
         "en" : {
@@ -145,6 +129,22 @@
         }
       }
     },
+    "一般" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一般"
+          }
+        }
+      }
+    },
     "交換底圖" : {
       "localizations" : {
         "en" : {
@@ -157,6 +157,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "交換底圖"
+          }
+        }
+      }
+    },
+    "允許…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許…"
           }
         }
       }
@@ -417,18 +433,18 @@
         }
       }
     },
-    "存檔資料夾…" : {
+    "存檔資料夾" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Save Folder…"
+            "value" : "Save Folder"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "存檔資料夾…"
+            "value" : "存檔資料夾"
           }
         }
       }
@@ -477,6 +493,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無標註"
+          }
+        }
+      }
+    },
+    "已允許" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allowed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允許"
           }
         }
       }
@@ -573,6 +605,22 @@
         }
       }
     },
+    "快捷鍵" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcuts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷鍵"
+          }
+        }
+      }
+    },
     "快捷鍵 %@ 被系統快捷鍵佔用" : {
       "localizations" : {
         "en" : {
@@ -605,34 +653,18 @@
         }
       }
     },
-    "快捷鍵設定" : {
+    "截圖" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shortcuts"
+            "value" : "Capture"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "快捷鍵設定"
-          }
-        }
-      }
-    },
-    "快捷鍵設定…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shortcuts…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快捷鍵設定…"
+            "value" : "截圖"
           }
         }
       }
@@ -1405,18 +1437,18 @@
         }
       }
     },
-    "螢幕錄製權限…" : {
+    "螢幕錄製權限" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Screen Recording Permission…"
+            "value" : "Screen Recording Permission"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "螢幕錄製權限…"
+            "value" : "螢幕錄製權限"
           }
         }
       }
@@ -1485,6 +1517,38 @@
         }
       }
     },
+    "設定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定"
+          }
+        }
+      }
+    },
+    "設定…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定…"
+          }
+        }
+      }
+    },
     "語言" : {
       "localizations" : {
         "en" : {
@@ -1513,6 +1577,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請按下新組合…"
+          }
+        }
+      }
+    },
+    "變更…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "變更…"
           }
         }
       }
