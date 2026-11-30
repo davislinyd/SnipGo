@@ -2308,12 +2308,28 @@ func settingsButton(_ title: String) -> AXUIElement? {
     }
 }
 
-var settingsPopUps: Int {
-    func count(_ e: AXUIElement) -> Int {
+var settingsMenus: [AXUIElement] {
+    func collect(_ e: AXUIElement) -> [AXUIElement] {
         let children = attribute(e, kAXChildrenAttribute) as? [AXUIElement] ?? []
-        return (attribute(e, kAXRoleAttribute) as? String == kAXMenuButtonRole ? 1 : 0) + children.map(count).reduce(0, +)
+        return (attribute(e, kAXRoleAttribute) as? String == kAXMenuButtonRole ? [e] : []) + children.flatMap(collect)
     }
-    return settingsWindow().map(count) ?? 0
+    return settingsWindow().map(collect) ?? []
+}
+/// 打開選單，回傳輔助使用讀得到的項目標題（VoiceOver 靠這個瀏覽選單）。
+func settingsMenuItems(_ menu: AXUIElement) -> [String] {
+    AXUIElementPerformAction(menu, kAXPressAction as CFString)
+    guard waitFor(2000, { !windowRects(pid: snipPID, layer: 101).isEmpty }) != nil else { return [] }
+    pause(400)
+    func titles(_ e: AXUIElement) -> [String] {
+        let own = attribute(e, kAXRoleAttribute) as? String == kAXMenuItemRole ? [attribute(e, kAXTitleAttribute) as? String ?? ""] : []
+        return own + (attribute(e, kAXChildrenAttribute) as? [AXUIElement] ?? []).flatMap(titles)
+    }
+    // 選單前後有不顯示的分隔線，標題為空。
+    let items = (settingsWindow().map(titles) ?? []).filter { !$0.isEmpty }
+    escape()
+    _ = waitFor(2000) { windowRects(pid: snipPID, layer: 101).isEmpty }
+    pause(200)
+    return items
 }
 
 func testShortcuts() {
@@ -2333,7 +2349,17 @@ func testShortcuts() {
     let labels = ["存檔資料夾", "縮圖卡片停留時間", "語言", "螢幕錄製權限"]
     let missing = labels.filter { !settingsText($0) }
     check("設定項目齊全", missing.isEmpty, "缺少 \(missing)")
-    check("停留時間與語言可選", settingsPopUps == 2, "下拉選單 \(settingsPopUps) 個")
+    let menus = settingsMenus
+    let names = menus.map { attribute($0, kAXTitleUIElementAttribute).flatMap { attribute($0 as! AXUIElement, kAXValueAttribute) as? String } ?? "-" }
+    check("選單有名稱", names == ["縮圖卡片停留時間", "語言"], "\(names)")
+    // 停留時間由測試的啟動參數指定；語言看 App 自己的設定，值不固定。
+    let values = menus.map { attribute($0, kAXValueAttribute) as? String ?? "-" }
+    check("選單有目前值", values.count == 2 && values[0].hasSuffix(" 秒") && ["跟隨系統", "English", "繁體中文"].contains(values[1]), "\(values)")
+    if menus.count == 2 {
+        let seconds = settingsMenuItems(menus[0]), languages = settingsMenuItems(menus[1])
+        check("輔助使用讀得到停留時間項目", seconds == (2...10).map { "\($0) 秒" }, "\(seconds)")
+        check("輔助使用讀得到語言項目", languages == ["跟隨系統", "English", "繁體中文"], "\(languages)")
+    }
     check("變更資料夾按鈕", settingsButton("變更…") != nil)
     AXUIElementPerformAction(recorder, kAXPressAction as CFString)
     _ = waitFor(1000) { settingsButton("請按下新組合…") != nil }

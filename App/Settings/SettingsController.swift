@@ -242,10 +242,13 @@ private struct GlassMenu<Content: View>: View {
                 title
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
             }
+            // 不合併時標籤成為子元素，VoiceOver 讀不到展開的選單項目；合併後要另外補上值。
+            .accessibilityElement(children: .combine)
         }
         .menuStyle(.button)
         .buttonStyle(GlassCapsuleStyle())
         .menuIndicator(.hidden)
+        .accessibilityValue(title)
         .fixedSize()
     }
 }
