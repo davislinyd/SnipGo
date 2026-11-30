@@ -316,10 +316,9 @@ final class EditorController {
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter: commit()
         case kVK_Escape:
-            // 先取消選取，再放棄。
-            if model?.selection != nil || model?.selectedGroup != nil {
-                model?.selection = nil
-                model?.selectedGroup = nil
+            // 先回到選取工具並取消選取，再放棄。
+            if model?.tool != .select || model?.selection != nil || model?.selectedGroup != nil {
+                model?.tool = .select
             } else {
                 escape()
             }

@@ -1320,7 +1320,7 @@ func testAnnotate() {
         if dialRect == nil { _ = captureRegion(textStart, textEnd) }
         guard let c = openEditor(again.pixels) else { check("開啟標註（\(label)）", false); continue }
         if label == "Esc（無修改）" {
-            // 面板上的工作階段可能已有標註；沒有新修改時一次 Esc 就關閉。
+            // 面板上的工作階段可能已有標註；沒有新修改時先回到選取工具，再按一次就關閉。
         } else {
             c.stroke((100, 60), (300, 200))
         }
@@ -1330,11 +1330,14 @@ func testAnnotate() {
         case "放棄鈕": tap("放棄")
         case "Esc 分層":
             shortcut(53)
-            check("Esc 先取消選取", editorRect != nil && !hasText("再按一次 Esc"))
+            check("Esc 先回到選取工具", editorRect != nil && hasText("點選標註即可移動或修改") && !hasText("再按一次 Esc"))
             shortcut(53)
             check("有修改時再按 Esc 只提醒", editorRect != nil && hasText("再按一次 Esc"))
             shortcut(53)
-        default: shortcut(53)
+        default:
+            shortcut(53)
+            check("無修改 Esc 先回到選取工具", editorRect != nil && hasText("點選標註即可移動或修改"))
+            shortcut(53)
         }
         let closed = waitFor(2000) { editorRect == nil && frontmostIsMe() } != nil
         pause(400)
@@ -1720,7 +1723,7 @@ func testTextStyle() {
     shortcut(36)
     // 新增後即選取：白底與框線套用到它。
     tap("白色底色"); tap("文字框線")
-    shortcut(53)
+    shortcut(53); tap("文字")
     // 第二段：關掉白底與框線、置中。
     tap("白色底色"); tap("文字框線"); tap("置中")
     canvas.tapPixel(700, 330); paste("H"); shortcut(36, .maskShift); paste("HHHHHHHHHH")
@@ -1728,7 +1731,7 @@ func testTextStyle() {
     shortcut(36)
     if frontmostIsSnip() { screenshot(stageArea(canvas.frame), "text-style.png") }
     // 還原文字工具預設，避免影響後續項目。
-    shortcut(53); tap("靠左")
+    shortcut(53); tap("文字"); tap("靠左")
     // 雙擊重新編輯再結束，局部顏色應保留。
     doubleClick(canvas.point(750, 145))
     check("雙擊第一段可修改", elementFrame("標註文字") != nil)
@@ -1906,8 +1909,10 @@ func testGroupMove() {
     canvas.tapPixel(200, 200)
     canvas.stroke((200, 200), (300, 200))
     escape(); pause(200)
+    tap("箭頭")
     canvas.stroke((300, 200), (300, 250), button: .right)
     escape(); pause(200)
+    tap("箭頭")
     canvas.stroke((300, 250), (300, 300), flags: .maskCommand)
     check("移動群組：沒有多出標註", rows(3) == grouped && rowValue(4) == "-", "\(rows(4))")
     if frontmostIsSnip() { screenshot(canvas.frame, "group-move.png") }
@@ -1951,6 +1956,7 @@ func testGroupShift() {
     canvas.stroke((600, 100), (800, 200))
     canvas.stroke((1000, 100), (1200, 200))
     escape(); pause(200)
+    tap("框線")
     shiftTap(200, 150); shiftTap(600, 150); shiftTap(1100, 150)
     check("Shift 連續點擊組成群組（含點框內）",
           rows(4) == ["群組 1", "框線 3（群組 1）", "框線 2（群組 1）", "框線 1（群組 1）"] && rowValue(5) == "-", "\(rows(5))")
@@ -1958,6 +1964,7 @@ func testGroupShift() {
     check("Shift 點成員移出群組",
           rows(4) == ["框線 2", "群組 1", "框線 3（群組 1）", "框線 1（群組 1）"] && rowValue(5) == "-", "\(rows(5))")
     escape(); pause(200)
+    tap("框線")
     clickElement("圖層 2")
     canvas.stroke((300, 150), (300, 350))
     check("繪圖工具下拖框內移動群組、不畫新框", rows(4) == ["框線 2", "群組 1", "框線 3（群組 1）", "框線 1（群組 1）"]
