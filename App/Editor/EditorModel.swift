@@ -62,7 +62,7 @@ typealias ToolSettings = [AnnotationTool: ToolStyle]
 
 @Observable
 final class EditorModel {
-    var tool = AnnotationTool.arrow {
+    var tool = AnnotationTool.rectangle {
         didSet {
             selection = nil
             selectedGroup = nil
