@@ -122,49 +122,26 @@ struct StageLayoutTests {
     let screen = CGSize(width: 1470, height: 956)
     let dock = CGSize(width: 600, height: 150)
 
-    func layout(_ size: CGSize, at source: CGPoint?) -> StageLayout {
-        Geometry.stageLayout(imageSize: size, source: source, dockSize: dock, screen: screen, topInset: 33)
+    func layout(_ size: CGSize) -> StageLayout {
+        Geometry.stageLayout(imageSize: size, dockSize: dock, screen: screen, topInset: 33)
     }
 
-    @Test func keepsImageInPlaceWithDockBelow() {
-        let result = layout(CGSize(width: 400, height: 240), at: CGPoint(x: 500, y: 100))
-        #expect(result.image == CGRect(x: 500, y: 100, width: 400, height: 240))
-        #expect(result.dock == CGRect(x: 400, y: 352, width: 600, height: 150))
+    @Test func dockStaysAtBottomCenter() {
+        for size in [CGSize(width: 100, height: 100), CGSize(width: 400, height: 700), screen] {
+            #expect(layout(size).dock == CGRect(x: 435, y: 790, width: 600, height: 150))
+        }
     }
 
-    @Test func dockStaysInsideScreenHorizontally() {
-        #expect(layout(CGSize(width: 100, height: 100), at: CGPoint(x: 0, y: 100)).dock.minX == 16)
-        #expect(layout(CGSize(width: 100, height: 100), at: CGPoint(x: 1370, y: 100)).dock.maxX == 1454)
+    @Test func centersImageAboveDockAtNaturalSize() {
+        // 可用區：x 16…1454，y 49…778。
+        #expect(layout(CGSize(width: 400, height: 240)).image == CGRect(x: 535, y: 293.5, width: 400, height: 240))
     }
 
-    @Test func putsDockAboveWhenNoRoomBelow() {
-        let result = layout(CGSize(width: 400, height: 200), at: CGPoint(x: 500, y: 700))
-        #expect(result.image.origin == CGPoint(x: 500, y: 700))
-        #expect(result.dock.minY == 538)
-    }
-
-    @Test func movesImageUpOnlyWhenDockFitsNeitherSide() {
-        let result = layout(CGSize(width: 400, height: 700), at: CGPoint(x: 500, y: 150))
-        #expect(result.image.origin == CGPoint(x: 500, y: 78))
-        #expect(result.dock.minY == 790)
-    }
-
-    @Test func scalesOversizedImageAboveDock() {
-        let result = layout(screen, at: .zero)
-        #expect(result.image.minY >= 49 && result.image.maxY + 12 <= result.dock.minY + 0.001)
-        #expect(result.dock.maxY <= 940.001)
+    @Test func scalesOversizedImageBetweenMenuBarAndDock() {
+        let result = layout(screen)
+        #expect(result.image.minY >= 49 - 0.001 && result.image.maxY + 12 <= result.dock.minY + 0.001)
         #expect(abs(result.image.width / result.image.height - screen.width / screen.height) < 0.001)
         #expect(abs(result.image.midX - 735) < 0.001)
-    }
-
-    @Test func clampsPartiallyOffscreenSource() {
-        let result = layout(CGSize(width: 400, height: 300), at: CGPoint(x: -100, y: 50))
-        #expect(result.image.origin == CGPoint(x: 0, y: 50))
-    }
-
-    @Test func centersWhenSourceUnknown() {
-        let result = layout(CGSize(width: 400, height: 200), at: nil)
-        #expect(result.image.origin == CGPoint(x: 535, y: 378))
     }
 }
 

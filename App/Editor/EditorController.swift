@@ -3,15 +3,13 @@ import Carbon.HIToolbox
 import SnipGoCore
 import SwiftUI
 
-/// 原地標註舞台。同時只開一個，開啟時取得焦點，結束後交回原本的 App。
+/// 標註舞台。同時只開一個，開啟時取得焦點，結束後交回原本的 App。
 final class EditorController {
     private var panel: StagePanel?
     private var canvas: CanvasView?
     private var layerList: NSView?
     private var dock: NSView?
     private var screen: NSScreen?
-    /// 原圖在螢幕內的位置；底圖換回原圖時沿用。
-    private var originalSource: CGPoint?
     private var model: EditorModel?
     private var session: CaptureSession?
     private var onCommit: () -> Void = {}
@@ -78,18 +76,14 @@ final class EditorController {
         self.session = session
         self.onCommit = onCommit
         self.screen = screen
-        originalSource = source
 
         // 交換過底圖時，畫布與原圖在螢幕上的位置無關。
         let isSourced = session.recipe.base == nil
-        let isClear = arrange(source: isSourced ? source : nil)
+        let isClear = arrange()
         // 放得下才預設打開，避免一開始就蓋住內容。
         model.showsLayers = isClear
         list.isHidden = !isClear
-        model.onBaseChange = { [weak self, weak model] in
-            guard let self, let model else { return }
-            _ = arrange(source: model.history.base == nil ? originalSource : nil)
-        }
+        model.onBaseChange = { [weak self] in _ = self?.arrange() }
 
         AppFocus.take()
         panel.makeKeyAndOrderFront(nil)
@@ -99,13 +93,13 @@ final class EditorController {
     }
 
     /// 依目前底圖排畫布、筆盒與圖層清單；回傳圖層清單是否不會蓋住其他內容。
-    private func arrange(source: CGPoint?) -> Bool {
+    private func arrange() -> Bool {
         guard let screen, let canvas, let dock, let list = layerList, let model else { return false }
         let base = model.canvas
         let natural = CGSize(width: base.size.width / base.unit, height: base.size.height / base.unit)
         let topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
         let layout = Geometry.stageLayout(
-            imageSize: natural, source: source, dockSize: dock.fittingSize, screen: screen.frame.size,
+            imageSize: natural, dockSize: dock.fittingSize, screen: screen.frame.size,
             topInset: topInset)
         canvas.frame = layout.image
         canvas.needsDisplay = true
@@ -302,7 +296,6 @@ final class EditorController {
         canvas = nil
         dock = nil
         screen = nil
-        originalSource = nil
         layerList = nil
         model = nil
         session = nil

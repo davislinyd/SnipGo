@@ -1232,7 +1232,7 @@ func testAnnotate() {
     check("舞台覆蓋整個螢幕", editorRect == CGRect(x: 0, y: 0, width: W, height: H), "\(editorRect ?? .zero)")
     check("開啟標註時面板關閉", dialRect == nil)
     check("畫布以螢幕原尺寸顯示", abs(canvas.frame.width - 760) <= 1 && abs(canvas.frame.height - 270) <= 1, "\(canvas.frame)")
-    check("畫布停在擷取原位", abs(canvas.frame.minX - textStart.x) <= 1 && abs(canvas.frame.minY - textStart.y) <= 1, "\(canvas.frame.origin)")
+    check("畫布左右置中", abs(canvas.frame.midX - W / 2) <= 1, "\(canvas.frame)")
     let names = ["選取", "箭頭", "直線", "框線", "螢光筆", "聚光燈", "編號章", "文字", "表情", "馬賽克", "紅色", "黃色", "綠色", "藍色",
                  "實線", "虛線", "點線", "圖層", "復原", "重做", "放棄", "複製"]
     let places = names.compactMap { button($0).flatMap(center) }
@@ -1998,17 +1998,19 @@ func stageArea(_ canvas: CGRect) -> CGRect {
 
 func testStagePlacement() {
     requireFront()
-    // 靠近螢幕底部：筆盒改放上方，影像不移動。
+    // 靠近螢幕底部擷取：影像仍置中，筆盒固定在螢幕底部置中。
     let low = CGPoint(x: 400, y: H - 240), lowEnd = CGPoint(x: 700, y: H - 80)
     if captureRegion(low, lowEnd) != nil, let canvas = openEditor(CGSize(width: 300 * S, height: 160 * S)) {
         let done = button("複製").flatMap(center) ?? .zero
-        check("靠底部：影像原位、筆盒在上方", abs(canvas.frame.minY - low.y) <= 1 && abs(canvas.frame.minX - low.x) <= 1
-              && done.y < canvas.frame.minY, "畫布 \(canvas.frame) 複製 \(done)")
+        let tools = ["箭頭", "複製"].compactMap { button($0).flatMap(center) }
+        check("靠底部：影像置中、筆盒在底部置中", abs(canvas.frame.midX - W / 2) <= 1 && canvas.frame.midY < H / 2
+              && done.y > H - 120 && tools.count == 2 && abs((tools[0].x + tools[1].x) / 2 - W / 2) < 80,
+              "畫布 \(canvas.frame) 筆盒 \(tools)")
         shortcut(13, .maskCommand)
         _ = waitFor(2000) { editorRect == nil }
     } else { check("靠底部開啟標註", false) }
 
-    // 視窗截圖：停在該視窗的位置。
+    // 視窗截圖：同樣置中。
     closeOverlay()
     let count = changeCount()
     if openOverlay() != nil {
@@ -2016,8 +2018,8 @@ func testStagePlacement() {
         if clipboard(after: count) != nil, waitFor(1500, { dialRect != nil }) != nil {
             pause(350)
             if let canvas = openEditor(CGSize(width: 600 * S, height: 400 * S)) {
-                check("視窗截圖停在視窗原位", abs(canvas.frame.minX - 200) <= 1 && abs(canvas.frame.minY - 200) <= 1
-                      && abs(canvas.frame.width - 600) <= 1, "\(canvas.frame)")
+                check("視窗截圖置中", abs(canvas.frame.midX - W / 2) <= 1 && abs(canvas.frame.width - 600) <= 1,
+                      "\(canvas.frame)")
                 shortcut(13, .maskCommand)
                 _ = waitFor(2000) { editorRect == nil }
             } else { check("視窗截圖開啟標註", false) }
