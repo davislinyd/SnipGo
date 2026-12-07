@@ -51,9 +51,9 @@ echo "$info" | grep -q "^Timestamp=" || { echo "缺少安全時間戳"; exit 1; 
 
 STAGE="$OUT/dmg"
 mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/SnipGo.app"
+ditto "$APP" "$STAGE/Snip Go.app"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname SnipGo -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+hdiutil create -volname "Snip Go" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
 codesign --timestamp --sign "$IDENTITY" "$DMG"
 
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
@@ -71,9 +71,9 @@ cat > "$OUT/appcast.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>SnipGo</title>
+    <title>Snip Go</title>
     <item>
-      <title>SnipGo $VERSION</title>
+      <title>Snip Go $VERSION</title>
       <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>

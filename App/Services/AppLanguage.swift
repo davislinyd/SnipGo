@@ -32,7 +32,7 @@ enum AppLanguage: String, CaseIterable {
         }
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = String(localized: "重新啟動 SnipGo 後套用新語言")
+        alert.messageText = String(localized: "重新啟動 Snip Go 後套用新語言")
         alert.addButton(withTitle: String(localized: "立即重新啟動"))
         alert.addButton(withTitle: String(localized: "稍後"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }

@@ -33,7 +33,7 @@ final class Updater: NSObject, SPUStandardUserDriverDelegate {
 
     /// 選單列圖示；有待處理的新版時右上角加一個點。
     static func menuBarIcon(badged: Bool) -> NSImage {
-        let base = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "SnipGo")!
+        let base = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Snip Go")!
         guard badged else { return base }
         let image = NSImage(size: base.size, flipped: false) { rect in
             base.draw(in: rect)
@@ -47,7 +47,7 @@ final class Updater: NSObject, SPUStandardUserDriverDelegate {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = String(localized: "SnipGo（有新版本）")
+        image.accessibilityDescription = String(localized: "Snip Go（有新版本）")
         return image
     }
 }

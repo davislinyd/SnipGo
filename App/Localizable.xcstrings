@@ -97,34 +97,34 @@
         }
       }
     },
-    "SnipGo 需要螢幕錄製權限" : {
+    "Snip Go 需要螢幕錄製權限" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SnipGo needs screen recording permission"
+            "value" : "Snip Go needs screen recording permission"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SnipGo 需要螢幕錄製權限"
+            "value" : "Snip Go 需要螢幕錄製權限"
           }
         }
       }
     },
-    "SnipGo（有新版本）" : {
+    "Snip Go（有新版本）" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SnipGo (update available)"
+            "value" : "Snip Go (update available)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SnipGo（有新版本）"
+            "value" : "Snip Go（有新版本）"
           }
         }
       }
@@ -225,18 +225,18 @@
         }
       }
     },
-    "到「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」開啟 SnipGo，然後重新啟動 SnipGo。" : {
+    "到「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」開啟 Snip Go，然後重新啟動 Snip Go。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn on SnipGo in System Settings → Privacy & Security → Screen & System Audio Recording, then restart SnipGo."
+            "value" : "Turn on Snip Go in System Settings → Privacy & Security → Screen & System Audio Recording, then restart Snip Go."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "到「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」開啟 SnipGo，然後重新啟動 SnipGo。"
+            "value" : "到「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」開啟 Snip Go，然後重新啟動 Snip Go。"
           }
         }
       }
@@ -1197,18 +1197,18 @@
         }
       }
     },
-    "結束 SnipGo" : {
+    "結束 Snip Go" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quit SnipGo"
+            "value" : "Quit Snip Go"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "結束 SnipGo"
+            "value" : "結束 Snip Go"
           }
         }
       }
@@ -1757,18 +1757,18 @@
         }
       }
     },
-    "重新啟動 SnipGo 後套用新語言" : {
+    "重新啟動 Snip Go 後套用新語言" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restart SnipGo to apply the new language"
+            "value" : "Restart Snip Go to apply the new language"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重新啟動 SnipGo 後套用新語言"
+            "value" : "重新啟動 Snip Go 後套用新語言"
           }
         }
       }

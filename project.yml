@@ -31,6 +31,8 @@ targets:
         # 只放 Sparkle 的自訂鍵，其餘由 INFOPLIST_KEY_ 產生後合併。
         INFOPLIST_FILE: App/Info.plist
         INFOPLIST_KEY_LSUIElement: YES
+        # 顯示名稱；產品名、執行檔、模組與 bundle id 維持 SnipGo，避免影響權限紀錄與更新路徑。
+        INFOPLIST_KEY_CFBundleDisplayName: Snip Go
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES

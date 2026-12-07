@@ -34,8 +34,8 @@ xcodebuild -project SnipGo.xcodeproj -scheme SnipGo -configuration Release -deri
 安裝到「應用程式」（先結束執行中的 SnipGo）：
 
 ```sh
-ditto build/Build/Products/Release/SnipGo.app /Applications/SnipGo.app
-open /Applications/SnipGo.app
+ditto build/Build/Products/Release/SnipGo.app "/Applications/Snip Go.app"
+open "/Applications/Snip Go.app"
 ```
 
 版本號在 `project.yml` 的 `MARKETING_VERSION` 手動調整；建置號（commit 數）與 commit 雜湊在建置時由 git 自動寫入，有未提交的修改時加上 `-dirty`。選單列選單底部顯示例如 `SnipGo 0.1.0 (5 · d035848)`。

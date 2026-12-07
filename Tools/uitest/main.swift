@@ -2252,7 +2252,7 @@ func testMenuBar() {
     func menuItem(_ title: String) -> AXUIElement? {
         find(app) { attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole && attribute($0, kAXTitleAttribute) as? String == title }
     }
-    let titles = ["框選／視窗截圖", "全螢幕截圖", "設定…", "檢查更新…", "結束 SnipGo"]
+    let titles = ["框選／視窗截圖", "全螢幕截圖", "設定…", "檢查更新…", "結束 Snip Go"]
     let missing = titles.filter { menuItem($0) == nil }
     check("選單項目齊全", missing.isEmpty, "缺少 \(missing)")
     let moved = ["快捷鍵設定…", "存檔資料夾…", "縮圖卡片停留時間", "螢幕錄製權限…", "語言"].filter { menuItem($0) != nil }
@@ -2260,7 +2260,7 @@ func testMenuBar() {
     let shortcuts = titles.prefix(2).map { menuItem($0).flatMap { attribute($0, kAXMenuItemCmdCharAttribute) as? String } ?? "-" }
     check("選單顯示快捷鍵", shortcuts == ["2", "1"], "\(shortcuts)")
     let version = find(app) {
-        (attribute($0, kAXTitleAttribute) as? String)?.wholeMatch(of: #/SnipGo \d+\.\d+\.\d+ \(\d+ · [0-9a-f]+(-dirty)?\)/#) != nil
+        (attribute($0, kAXTitleAttribute) as? String)?.wholeMatch(of: #/Snip Go \d+\.\d+\.\d+ \(\d+ · [0-9a-f]+(-dirty)?\)/#) != nil
     }.flatMap { attribute($0, kAXTitleAttribute) as? String }
     check("選單顯示版本", version != nil, version ?? "找不到版本項目")
     if let r = windowRects(pid: snipPID, layer: 101).first { screenshot(r, "menubar.png") }
