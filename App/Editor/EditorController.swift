@@ -308,6 +308,7 @@ final class EditorController {
     private func handleKey(_ event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter: commit()
+        case kVK_ANSI_S where event.modifierFlags.contains(.option): commit()
         case kVK_Escape:
             // 先回到選取工具並取消選取，再放棄。
             if model?.tool != .select || model?.selection != nil || model?.selectedGroup != nil {
@@ -376,7 +377,7 @@ private final class StagePanel: NSPanel {
         onShortcut(event) || super.performKeyEquivalent(with: event)
     }
 
-    /// Return 與 Esc 不論焦點在畫布或筆盒都有效；文字輸入中交給輸入欄位。
+    /// Return 與 Esc 不論焦點在畫布或筆盒都有效；文字輸入中交給輸入欄位。`⌥S` 與縮圖卡片的存檔鍵同位，文字輸入中也送出。
     override func sendEvent(_ event: NSEvent) {
         // 空白鍵與拖曳平移；文字輸入中空白鍵照常打字。
         let isSpace = [.keyDown, .keyUp].contains(event.type) && Int(event.keyCode) == kVK_Space
@@ -384,6 +385,10 @@ private final class StagePanel: NSPanel {
         let isPointer = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseDragged,
                          .otherMouseUp].contains(event.type)
         if (isPointer || isSpace && !(firstResponder is NSTextView)), onPointer(event) { return }
+        if event.type == .keyDown, Int(event.keyCode) == kVK_ANSI_S,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option, onKey(event) {
+            return
+        }
         if event.type == .keyDown, !(firstResponder is NSTextView),
            event.modifierFlags.intersection([.command, .option, .control]).isEmpty, onKey(event) {
             return

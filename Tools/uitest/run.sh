@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.." || exit 1
 APP="$PWD/build/Build/Products/${CONFIG:-Debug}/SnipGo.app"
 OUT="$PWD/build/uitest/$(date +%Y%m%d-%H%M%S)"
 
-EDITOR_TESTS="annotate redaction annotate-full zoom stage tools edit drag-move align shift multiline text-style layers groups group-move group-shift pip"
+EDITOR_TESTS="annotate option-s redaction annotate-full zoom stage tools edit drag-move align shift multiline text-style layers groups group-move group-shift pip"
 OVERLAY_TESTS="overlay loupe window fullscreen corners menu space space-key"
 DIAL_TESTS="dial save lifetime dial-keys ocr-behaviour"
 # 變更的檔案 → 要跑的項目；對不到的程式碼一律跑全部，寧可多跑。

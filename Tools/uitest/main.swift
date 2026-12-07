@@ -1684,6 +1684,22 @@ func testShiftSnap() {
 }
 
 /// ⇧Return 換行，Return 結束輸入。
+/// ⌥S 等同 ✓：文字輸入中也直接完成並複製。
+func testOptionSave() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("⌥S：開啟標註", false); return }
+    tap("文字"); tap("紅色")
+    canvas.tapPixel(700, 120); paste("OPTION")
+    requireEditor()
+    let count = changeCount()
+    key(1, .maskAlternate)
+    guard let out = clipboard(after: count) else { check("⌥S 寫入剪貼簿", false); return }
+    check("⌥S 完成並關閉標註", waitFor(2000) { editorRect == nil && dialRect != nil } != nil)
+    check("⌥S 保留輸入中的文字", redInk(out.image, CGRect(x: 700, y: 120, width: 200, height: 50)) > 20)
+    pause(350)
+    closeDial()
+}
+
 func testMultiline() {
     requireFront()
     guard let canvas = openBlankEditor() else { check("換行：開啟標註", false); return }
@@ -2726,7 +2742,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace), ("space-key", testSpaceKey),
         ("latency", testLatency),
