@@ -1700,6 +1700,35 @@ func testOptionSave() {
     closeDial()
 }
 
+func testOptionKeys() {
+    requireFront()
+    guard openBlankEditor() != nil, let first = elementFrame("選取"), let last = elementFrame("複製") else {
+        check("⌥ 快捷鍵：開啟標註", false); return
+    }
+    // 筆盒連同上方鍵帽出現的範圍。
+    let area = first.union(last).insetBy(dx: -10, dy: -10).offsetBy(dx: 0, dy: -20)
+    guard let before = screenshot(area, "option-keys-off.png") else { check("⌥ 快捷鍵：截圖", false); return }
+    optionKey(true); pause(300)
+    let held = screenshot(area, "option-keys.png")
+    key(20, .maskAlternate); pause(200)
+    check("⌥3 切換到直線", elementFrame("虛線") != nil)
+    key(29, .maskAlternate); pause(200)
+    check("⌥0 切換到馬賽克", elementFrame("虛線") == nil && elementFrame("粗細") == nil)
+    // 回到預設的框線，放開後畫面應與按下前相同（只差閃爍星點）。
+    key(21, .maskAlternate); pause(400)
+    check("⌥4 切回框線", elementFrame("虛線") != nil)
+    optionKey(false); pause(300)
+    let after = screenshot(area, "option-keys-released.png")
+    let shown = held.map { meanDifference(before, $0) } ?? 0
+    let released = after.map { meanDifference(before, $0) } ?? 99
+    check("按住 ⌥ 顯示鍵帽", shown > 1, "\(shown)")
+    check("放開 ⌥ 鍵帽消失", released < shown / 4, "\(released) vs \(shown)")
+    shortcut(13, .maskCommand)
+    _ = waitFor(2000) { editorRect == nil }
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
 func testMultiline() {
     requireFront()
     guard let canvas = openBlankEditor() else { check("換行：開啟標註", false); return }
@@ -2742,7 +2771,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("option-keys", testOptionKeys), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace), ("space-key", testSpaceKey),
         ("latency", testLatency),

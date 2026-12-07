@@ -23,6 +23,11 @@ final class EditorController {
     /// 預設版面的畫布位置，也是縮放下限。
     private var fitFrame = CGRect.zero
     private static let maxZoom: CGFloat = 8
+    /// ⌥1…⌥9、⌥0 依序切換筆盒中的工具。
+    static let toolKeys = [
+        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0,
+    ]
     /// 空白鍵＋拖曳或中鍵拖曳中，上一個舞台座標。
     private var panStart: CGPoint?
 
@@ -67,6 +72,7 @@ final class EditorController {
         panel.onShortcut = { [weak self] in self?.handleShortcut($0) ?? false }
         panel.onKey = { [weak self] in self?.handleKey($0) ?? false }
         panel.onPointer = { [weak self] in self?.handlePointer($0) ?? false }
+        panel.onFlags = { [weak model] in model?.showsShortcuts = $0 == .option }
 
         self.panel = panel
         self.canvas = canvas
@@ -309,6 +315,9 @@ final class EditorController {
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter: commit()
         case kVK_ANSI_S where event.modifierFlags.contains(.option): commit()
+        case let code where event.modifierFlags.contains(.option) && Self.toolKeys.contains(code):
+            canvas?.finishTextEditing()
+            model?.tool = AnnotationTool.pens[Self.toolKeys.firstIndex(of: code)!]
         case kVK_Escape:
             // 先回到選取工具並取消選取，再放棄。
             if model?.tool != .select || model?.selection != nil || model?.selectedGroup != nil {
@@ -355,6 +364,8 @@ private final class StagePanel: NSPanel {
     var onShortcut: (NSEvent) -> Bool = { _ in false }
     var onKey: (NSEvent) -> Bool = { _ in false }
     var onPointer: (NSEvent) -> Bool = { _ in false }
+    /// 目前按著的修飾鍵；離開焦點時送空集合。
+    var onFlags: (NSEvent.ModifierFlags) -> Void = { _ in }
 
     convenience init(screen: NSScreen) {
         self.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -371,13 +382,18 @@ private final class StagePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     /// 不讓系統把視窗推到選單列下方。
+    override func resignKey() {
+        super.resignKey()
+        onFlags([])
+    }
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         onShortcut(event) || super.performKeyEquivalent(with: event)
     }
 
-    /// Return 與 Esc 不論焦點在畫布或筆盒都有效；文字輸入中交給輸入欄位。`⌥S` 與縮圖卡片的存檔鍵同位，文字輸入中也送出。
+    /// Return 與 Esc 不論焦點在畫布或筆盒都有效；文字輸入中交給輸入欄位。`⌥S` 與縮圖卡片的存檔鍵同位，文字輸入中也送出；⌥ 數字切換工具亦同。
     override func sendEvent(_ event: NSEvent) {
         // 空白鍵與拖曳平移；文字輸入中空白鍵照常打字。
         let isSpace = [.keyDown, .keyUp].contains(event.type) && Int(event.keyCode) == kVK_Space
@@ -385,8 +401,10 @@ private final class StagePanel: NSPanel {
         let isPointer = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseDragged,
                          .otherMouseUp].contains(event.type)
         if (isPointer || isSpace && !(firstResponder is NSTextView)), onPointer(event) { return }
-        if event.type == .keyDown, Int(event.keyCode) == kVK_ANSI_S,
-           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option, onKey(event) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.type == .flagsChanged { onFlags(modifiers) }
+        if event.type == .keyDown, modifiers == .option,
+           Int(event.keyCode) == kVK_ANSI_S || EditorController.toolKeys.contains(Int(event.keyCode)), onKey(event) {
             return
         }
         if event.type == .keyDown, !(firstResponder is NSTextView),

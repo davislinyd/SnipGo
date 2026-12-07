@@ -94,6 +94,8 @@ final class EditorModel {
     private(set) var settings: ToolSettings { didSet { onChange() } }
     var status = ""
     var showsLayers = false
+    /// 按住 ⌥ 時在筆盒顯示快捷鍵。
+    var showsShortcuts = false
 
     /// 可貼上的暫存截圖。
     let stash: Backdrop?

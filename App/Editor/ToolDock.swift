@@ -186,11 +186,13 @@ struct ToolDock: View {
                 action("圖層", Self.layersIcon, isProminent: model.showsLayers, onToggleLayers)
                     .accessibilityAddTraits(model.showsLayers ? .isSelected : [])
                 action("貼上暫存截圖", Self.pasteIcon, "⌘V", onPaste).disabled(model.stash == nil)
-                action("復原", Self.undoIcon, "⌘Z", onUndo).disabled(!model.history.canUndo)
+                action("復原", Self.undoIcon, "⌘Z", isCapRaised: true, onUndo).disabled(!model.history.canUndo)
                 action("重做", Self.undoIcon.map { String($0.reversed()) }, "⌘⇧Z", onRedo)
                     .disabled(!model.history.canRedo)
-                action("放棄", Self.closeIcon, "⌘W", onDiscard)
-                action("複製", Self.checkIcon, "Return", isProminent: true, onCommit)
+                action("放棄", Self.closeIcon, "⌘W", isCapRaised: true, onDiscard)
+                // 最右邊的鍵帽靠右，不超出筆盒被裁掉。
+                action("複製", Self.checkIcon, "Return", keyCap: "⌥S", capAlignment: .topTrailing,
+                       isProminent: true, onCommit)
             }
             .frame(height: Self.boxHeight)
         }
@@ -251,6 +253,11 @@ struct ToolDock: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .top) {
+            if model.showsShortcuts, let index = AnnotationTool.pens.firstIndex(of: tool) {
+                KeyCap(text: "⌥\((index + 1) % 10)").offset(y: isSelected ? -Self.lift : 0)
+            }
+        }
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isSelected)
         .help(tool.title)
         .accessibilityLabel(tool.title)
@@ -270,12 +277,18 @@ struct ToolDock: View {
     }
 
     private func action(
-        _ title: String.LocalizationValue, _ icon: [String], _ shortcut: String? = nil, isProminent: Bool = false,
-        _ perform: @escaping () -> Void
+        _ title: String.LocalizationValue, _ icon: [String], _ shortcut: String? = nil, keyCap: String? = nil,
+        isCapRaised: Bool = false, capAlignment: Alignment = .top, isProminent: Bool = false, _ perform: @escaping () -> Void
     ) -> some View {
         let title = String(localized: title)
         return Button(action: perform) { PixelSprite(rows: icon) }
             .buttonStyle(PixelButtonStyle(isProminent: isProminent))
+            .overlay(alignment: capAlignment) {
+                if model.showsShortcuts, let cap = keyCap ?? shortcut {
+                    // 鍵帽比按鈕寬，相鄰的上下交錯才不重疊。
+                    KeyCap(text: cap).fixedSize().offset(y: (isCapRaised ? -23 : -12) * pixelUnit)
+                }
+            }
             .help(shortcut.map { String(localized: "\(title)（\($0)）") } ?? title)
             .accessibilityLabel(title)
     }
@@ -455,6 +468,20 @@ private final class FontMenu: NSObject {
 
     @objc private func choose(_ item: NSMenuItem) {
         onChoose(item.representedObject as? String)
+    }
+}
+
+/// 按住 ⌥ 時浮在按鈕上的快捷鍵。
+private struct KeyCap: View {
+    let text: String
+
+    var body: some View {
+        PixelText(string: text)
+            .padding(.horizontal, 3 * pixelUnit)
+            .frame(height: 11 * pixelUnit)
+            .background { PixelFrame() }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
