@@ -44,6 +44,18 @@ open "/Applications/Snip Go.app"
 
 SnipGo 只出現在選單列，不會自動開機啟動；需要的話在「系統設定 → 一般 → 登入項目」加入。
 
+### Mac App Store 版
+
+`SnipGoAppStore` target：開啟沙盒、不含 Sparkle（以 `APP_STORE` 編譯條件排除，由 App Store 負責更新），bundle id `io.github.davislinyd.snipgo`，可與 DMG 版並存。簽章交給 Xcode 自動管理。
+
+```sh
+xcodegen generate
+xcodebuild -project SnipGo.xcodeproj -scheme SnipGoAppStore -configuration Release \
+  -archivePath build/SnipGoAppStore.xcarchive -allowProvisioningUpdates archive
+```
+
+封存後在 Xcode「Window → Organizer」選該封存 →「Distribute App → App Store Connect」上傳。建置號取自 commit 數，每次上傳前須有新的 commit。
+
 ## 使用
 
 | 快捷鍵 | 行為 |

@@ -14,29 +14,29 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: 2.10.1
-targets:
-  SnipGo:
+# SnipGo：GitHub DMG 版（Developer ID、Sparkle 更新）；SnipGoAppStore：Mac App Store 版（沙盒、無 Sparkle）。
+# 兩者共用原始碼與下列設定，App Store 版以 APP_STORE 編譯條件排除 Sparkle。
+targetTemplates:
+  SnipGoBase:
     type: application
     platform: macOS
-    sources: [App]
+    sources:
+      - path: App
+        excludes: [Info.plist]
     dependencies:
       - package: SnipGoCore
-      - package: Sparkle
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.snipgo.app
+        PRODUCT_NAME: SnipGo
         MARKETING_VERSION: "1.8.0"
         CURRENT_PROJECT_VERSION: 1
         GENERATE_INFOPLIST_FILE: YES
-        # 只放 Sparkle 的自訂鍵，其餘由 INFOPLIST_KEY_ 產生後合併。
-        INFOPLIST_FILE: App/Info.plist
         INFOPLIST_KEY_LSUIElement: YES
         # 顯示名稱；產品名、執行檔、模組與 bundle id 維持 SnipGo，避免影響權限紀錄與更新路徑。
         INFOPLIST_KEY_CFBundleDisplayName: Snip Go
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
-        ENABLE_APP_SANDBOX: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # 建置時抽出可在地化字串，Xcode 會把新 key 同步進 Localizable.xcstrings。
         SWIFT_EMIT_LOC_STRINGS: YES
@@ -61,3 +61,29 @@ targets:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $count" "$plist"
           /usr/libexec/PlistBuddy -c "Add :SnipGoCommit string $commit" "$plist" 2>/dev/null \
             || /usr/libexec/PlistBuddy -c "Set :SnipGoCommit $commit" "$plist"
+targets:
+  SnipGo:
+    templates: [SnipGoBase]
+    dependencies:
+      - package: Sparkle
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.snipgo.app
+        # 只放 Sparkle 的自訂鍵，其餘由 INFOPLIST_KEY_ 產生後合併。
+        INFOPLIST_FILE: App/Info.plist
+        ENABLE_APP_SANDBOX: NO
+  SnipGoAppStore:
+    templates: [SnipGoBase]
+    settings:
+      base:
+        # 與 DMG 版不同，兩版可並存、各自授權。
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.davislinyd.snipgo
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APP_STORE
+        # 出口合規等自訂鍵；其餘由 INFOPLIST_KEY_ 產生後合併。
+        INFOPLIST_FILE: Config/AppStore-Info.plist
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_ENTITLEMENTS: Config/SnipGoAppStore.entitlements
+        # App Store 發佈需要描述檔，交給 Xcode 自動管理；封存匯出時改用發佈憑證重簽。
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development

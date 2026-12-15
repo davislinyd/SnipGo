@@ -46,11 +46,13 @@ struct MenuContent: View {
         Section {
             Button("設定…", systemImage: "gearshape") { coordinator.showSettings() }
                 .keyboardShortcut(",")
+            #if !APP_STORE
             if let version = updater.pendingVersion {
                 Button("安裝新版本 \(version)…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
             } else {
                 Button("檢查更新…", systemImage: "arrow.triangle.2.circlepath") { updater.checkForUpdates() }
             }
+            #endif
         }
         Section {
             Text(Self.version)
