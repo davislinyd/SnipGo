@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Observation
 @preconcurrency import ScreenCaptureKit
 import SnipGoCore
@@ -20,6 +21,12 @@ final class CaptureCoordinator {
     private let clipboard = ClipboardWriter()
     /// 暫存的截圖（含標註），可在標註時貼上當子畫面。只留一張，新的取代舊的。
     private var stash: Backdrop?
+    /// 開始錄影到存檔完成；期間截圖快捷鍵改為停止錄影。
+    private var isRecording = false
+    /// 正在錄的影片；啟動中與存檔中為 nil。
+    private var recorder: (ScreenRecorder, RecordingOptions)?
+    private let recordingHUD = RecordingHUD()
+    private let recordingResult = RecordingResultController()
 
     func start() {
         resumeHotKeys()
@@ -27,15 +34,21 @@ final class CaptureCoordinator {
         if !PermissionGate.isGranted { PermissionGate.showGuide() }
     }
 
-    func captureSelection() { showOverlay(fullScreen: false) }
+    func captureSelection() {
+        guard !isRecording else { return stopRecording() }
+        showOverlay(fullScreen: false)
+    }
 
-    func captureFullScreen() { showOverlay(fullScreen: true) }
+    func captureFullScreen() {
+        guard !isRecording else { return stopRecording() }
+        showOverlay(fullScreen: true)
+    }
 
     private func showOverlay(fullScreen: Bool) {
         let started = ContinuousClock.now
         guard begin() else { return }
         let windows = ScreenCaptureService.selectableWindows()
-        let excluded = speedDial.dismiss()
+        let excluded = speedDial.dismiss().union(recordingResult.dismiss())
         Task {
             do {
                 let content = try await ScreenCaptureService.shareableContent()
@@ -82,7 +95,67 @@ final class CaptureCoordinator {
                     await deliver(image, scale: snapshot.scale, at: window.frame.origin, since: started)
                 }
             }
+        case .record(let snapshot, let rect, let options):
+            record(rect, on: snapshot, options: options)
         }
+    }
+
+    private func record(_ rect: CGRect, on snapshot: DisplaySnapshot, options: RecordingOptions) {
+        isRecording = true
+        // 先顯示：可分享內容只列出畫面上有視窗的 App，SnipGo 要在清單裡才排除得掉。
+        recordingHUD.show(around: rect, on: snapshot.screen) { [weak self] in self?.stopRecording() }
+        Task {
+            do {
+                let recorder = try await ScreenRecorder.start(
+                    on: snapshot.screen, rect: rect, scale: snapshot.scale, options: options)
+                self.recorder = (recorder, options)
+            } catch {
+                recordingHUD.close()
+                isRecording = false
+                fail(error)
+            }
+        }
+    }
+
+    /// 啟動中或存檔中再按不會有動作。
+    private func stopRecording() {
+        guard let current = recorder else { return }
+        let (recorder, options) = current
+        self.recorder = nil
+        recordingHUD.close()
+        let result = RecordingResult()
+        recordingResult.show(result)
+        Task {
+            defer {
+                isRecording = false
+                recordingResult.startCountdown()
+            }
+            do {
+                let video = try await recorder.finish()
+                result.thumbnail = await Self.firstFrame(of: video)
+                var file = video
+                if options.format == .gif {
+                    result.status = SessionStatus(kind: .progress, message: String(localized: "轉檔中…"))
+                    file = try await GIFConverter.convert(video, frameRate: options.frameRate)
+                    try? FileManager.default.removeItem(at: video)
+                }
+                let url = try FileSaver.save(recording: file)
+                try clipboard.writeFile(url)
+                result.url = url
+                result.status = SessionStatus(kind: .success, message: String(localized: "已存檔並複製 \(url.lastPathComponent)"))
+                Log.app.notice("record: saved \(options.format.rawValue, privacy: .public)")
+            } catch {
+                NSSound.beep()
+                result.status = SessionStatus(kind: .failure, message: String(localized: "錄影失敗：\(error.localizedDescription)"))
+                Log.app.error("record failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private static func firstFrame(of video: URL) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+        generator.maximumSize = CGSize(width: 512, height: 300)
+        return try? await generator.image(at: .zero).image
     }
 
     private func begin() -> Bool {

@@ -4,6 +4,8 @@ import SnipGoCore
 enum SelectionResult {
     case region(DisplaySnapshot, pixelRect: CGRect)
     case window(DisplaySnapshot, WindowInfo)
+    /// `rect` 為螢幕內座標（point，原點左上）。
+    case record(DisplaySnapshot, rect: CGRect, options: RecordingOptions)
     case cancelled
 }
 
@@ -59,6 +61,15 @@ final class OverlayPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// 錄影設定的浮水印輸入框：App 沒有編輯選單，由視窗轉送 ⌘C、⌘V 等編輯快捷鍵。
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let (key, isShifted) = event.commandShortcut, let editor = firstResponder as? NSTextView,
+           let handled = editor.performEditingShortcut(key, isShifted: isShifted) {
+            return handled
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     /// 不讓系統把視窗推到選單列下方。
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }

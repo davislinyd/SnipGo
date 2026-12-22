@@ -82,7 +82,7 @@ struct SpeedDialView: View {
     }
 }
 
-private struct StatusRow: View {
+struct StatusRow: View {
     let status: SessionStatus?
     /// 有可編輯的辨識文字時才提供。
     let onEditText: (() -> Void)?
@@ -112,7 +112,7 @@ private struct StatusRow: View {
     }
 }
 
-private struct SegmentGroup<Content: View>: View {
+struct SegmentGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -123,7 +123,7 @@ private struct SegmentGroup<Content: View>: View {
 }
 
 /// 分段選項。不用系統 segmented 控制項：面板不會成為 key，系統控制項會呈現停用外觀。
-private struct OptionButton: View {
+struct OptionButton: View {
     private let title: String
     private let isSelected: Bool
     private let action: () -> Void

@@ -27,10 +27,21 @@ enum FileSaver {
         let encoded = try await ImageEncoder.encodeInBackground(original, recipe: recipe, screenScale: screenScale)
         let folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = FileNaming.availableURL(in: folder, date: .now, format: recipe.format) {
+        let url = FileNaming.availableURL(in: folder, date: .now, fileExtension: recipe.format.fileExtension) {
             FileManager.default.fileExists(atPath: $0.path(percentEncoded: false))
         }
         try encoded.data.write(to: url, options: .withoutOverwriting)
+        return url
+    }
+
+    /// 把錄好的暫存檔移到存檔資料夾。
+    static func save(recording file: URL) throws -> URL {
+        let folder = folder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = FileNaming.availableURL(in: folder, date: .now, fileExtension: file.pathExtension) {
+            FileManager.default.fileExists(atPath: $0.path(percentEncoded: false))
+        }
+        try FileManager.default.moveItem(at: file, to: url)
         return url
     }
 }

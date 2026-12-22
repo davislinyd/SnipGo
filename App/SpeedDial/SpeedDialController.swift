@@ -136,7 +136,7 @@ final class SpeedDialController {
     }
 
     /// 偏好設定可被 `defaults write` 或啟動參數寫入任意值，讀取時限制在範圍內。
-    private static var lifetime: Int {
+    static var lifetime: Int {
         guard UserDefaults.standard.object(forKey: lifetimeKey) != nil else { return defaultLifetime }
         let seconds = UserDefaults.standard.integer(forKey: lifetimeKey)
         return min(max(seconds, lifetimeRange.lowerBound), lifetimeRange.upperBound)

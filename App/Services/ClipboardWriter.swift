@@ -28,6 +28,13 @@ final class ClipboardWriter {
         return text
     }
 
+    /// 錄影檔：寫入檔案位置，可直接貼到 Finder 或聊天軟體。進行中的圖片複製一併作廢。
+    func writeFile(_ url: URL) throws {
+        latestRequest += 1
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([url as NSURL]) else { throw CaptureError.clipboard }
+    }
+
     private func latest<Value>(_ produce: () async throws -> Value) async throws -> Value? {
         latestRequest += 1
         let request = latestRequest

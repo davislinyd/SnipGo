@@ -21,6 +21,10 @@ final class SelectionView: NSView {
     /// 按住空白鍵時改選整個螢幕。
     private var isSpaceDown = false
     private var wantsFullScreen: Bool { fullScreen || isSpaceDown }
+    /// 按住 ⌃ 時框選改為錄影；以放開滑鼠那一刻為準。
+    private var wantsRecording = false
+    /// 錄影範圍選好後的設定階段。
+    private var setup: RecordingSetup?
     private lazy var badge: SizeBadge = {
         let badge = SizeBadge(rootView: BadgeLabel(text: ""))
         addSubview(badge)
@@ -55,6 +59,7 @@ final class SelectionView: NSView {
         guard let window else { return }
         cursor = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         isMagnifying = NSEvent.modifierFlags.contains(.option)
+        wantsRecording = NSEvent.modifierFlags.contains(.control)
         refresh()
     }
 
@@ -70,7 +75,8 @@ final class SelectionView: NSView {
         // 空白鍵狀態只有 key 視窗知道；仍按著時由 key repeat 接手。
         isSpaceDown = false
         window?.makeKey()
-        window?.makeFirstResponder(self)
+        // 設定階段可能正在輸入浮水印，不搶走輸入焦點。
+        if setup == nil { window?.makeFirstResponder(self) }
         track(event)
     }
 
@@ -84,12 +90,21 @@ final class SelectionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         track(event)
+        if let setup {
+            window?.makeFirstResponder(self)
+            setup.moveStart = cursor.flatMap { setup.rect.contains($0) ? $0 : nil }
+            return
+        }
         dragStart = cursor
         isDragging = false
     }
 
     override func mouseDragged(with event: NSEvent) {
         track(event)
+        if let setup {
+            moveSetup(setup)
+            return
+        }
         if let dragStart, let cursor, !isDragging, Geometry.isDrag(from: dragStart, to: cursor) {
             isDragging = true
             refresh()
@@ -98,13 +113,21 @@ final class SelectionView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         track(event)
+        if let setup {
+            setup.moveStart = nil
+            return
+        }
         guard let start = dragStart, let end = cursor else { return }
         dragStart = nil
-        if wantsFullScreen {
-            isDragging = false
+        let dragged = isDragging || Geometry.isDrag(from: start, to: end)
+        isDragging = false
+        if event.modifierFlags.contains(.control) {
+            let rect = wantsFullScreen ? bounds
+                : dragged ? Geometry.selectionRect(from: start, to: end, within: bounds) : windowRect(under: end)
+            if let rect, rect.width >= 2, rect.height >= 2 { beginSetup(rect) }
+        } else if wantsFullScreen {
             onFinish(.region(snapshot, pixelRect: CGRect(x: 0, y: 0, width: snapshot.image.width, height: snapshot.image.height)))
-        } else if isDragging || Geometry.isDrag(from: start, to: end) {
-            isDragging = false
+        } else if dragged {
             let pixels = Geometry.pixelRect(
                 for: Geometry.selectionRect(from: start, to: end, within: bounds), viewSize: bounds.size,
                 imageSize: CGSize(width: snapshot.image.width, height: snapshot.image.height))
@@ -119,6 +142,14 @@ final class SelectionView: NSView {
     override func rightMouseDown(with event: NSEvent) { onFinish(.cancelled) }
 
     override func keyDown(with event: NSEvent) {
+        if setup != nil {
+            switch Int(event.keyCode) {
+            case kVK_Escape: onFinish(.cancelled)
+            case kVK_Return, kVK_ANSI_KeypadEnter: startRecording()
+            default: break
+            }
+            return
+        }
         switch Int(event.keyCode) {
         case kVK_Escape: onFinish(.cancelled)
         case kVK_Space:
@@ -136,10 +167,12 @@ final class SelectionView: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         isMagnifying = event.modifierFlags.contains(.option)
+        wantsRecording = event.modifierFlags.contains(.control)
         refresh()
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let setup { return drawSetup(setup) }
         let selection = selectionToHighlight()
         // 拖出的區域是直角細框；hover 的視窗是圓角淡填色；整個螢幕是直角淡填色（外側細框會在螢幕外）。
         let isRegion = isDragging && !wantsFullScreen
@@ -157,12 +190,13 @@ final class SelectionView: NSView {
                 // 框在選取範圍外側，不蓋住要擷取的像素。
                 NSColor.black.withAlphaComponent(0.55).setStroke()
                 NSBezierPath(rect: selection.insetBy(dx: -1.5, dy: -1.5)).stroke()
-                NSColor.white.setStroke()
+                (wantsRecording ? NSColor.systemRed : .white).setStroke()
                 NSBezierPath(rect: selection.insetBy(dx: -0.5, dy: -0.5)).stroke()
             } else {
-                NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+                let accent = wantsRecording ? NSColor.systemRed : .controlAccentColor
+                accent.withAlphaComponent(0.14).setFill()
                 outline.fill()
-                NSColor.controlAccentColor.setStroke()
+                accent.setStroke()
                 outline.lineWidth = 2
                 outline.stroke()
             }
@@ -182,7 +216,13 @@ final class SelectionView: NSView {
         cursor = convert(event.locationInWindow, from: nil)
         // 游標從別的螢幕移過來時這個 view 收不到 flagsChanged。
         isMagnifying = event.modifierFlags.contains(.option)
-        NSCursor.crosshair.set()
+        wantsRecording = event.modifierFlags.contains(.control)
+        if let setup, let cursor {
+            let movable = setup.rect.contains(cursor) && !setup.panel.frame.contains(cursor)
+            (movable ? (setup.moveStart == nil ? NSCursor.openHand : .closedHand) : .arrow).set()
+        } else {
+            NSCursor.crosshair.set()
+        }
         refresh()
     }
 
@@ -193,15 +233,15 @@ final class SelectionView: NSView {
 
     /// 拖曳時顯示選取範圍、hover 時顯示視窗的像素尺寸；按住 ⌥ 時放大鏡在尺寸上方，兩者一起避開螢幕邊緣。
     private func updateCallouts() {
-        guard let cursor else {
+        guard let cursor, setup == nil else {
             badge.isHidden = true
             loupe.isHidden = true
             return
         }
         let size = isDragging || wantsFullScreen ? selectionToHighlight()?.size : windowUnder(cursor)?.frame.size
         if let size {
-            badge.rootView = BadgeLabel(
-                text: "\(Int((size.width * snapshot.scale).rounded())) × \(Int((size.height * snapshot.scale).rounded()))")
+            let pixels = "\(Int((size.width * snapshot.scale).rounded())) × \(Int((size.height * snapshot.scale).rounded()))"
+            badge.rootView = BadgeLabel(text: wantsRecording ? "● \(String(localized: "錄影"))  \(pixels)" : pixels)
         }
         let badgeSize = size == nil ? CGSize.zero : badge.fittingSize
         let loupeSize = isMagnifying ? Loupe.size : .zero
@@ -231,13 +271,98 @@ final class SelectionView: NSView {
         if let dragStart, isDragging {
             return Geometry.selectionRect(from: dragStart, to: cursor, within: bounds)
         }
-        guard let target = windowUnder(cursor) else { return nil }
+        return windowRect(under: cursor)
+    }
+
+    /// 游標下的視窗在這個螢幕上的範圍。
+    private func windowRect(under point: CGPoint) -> CGRect? {
+        guard let target = windowUnder(point) else { return nil }
         return target.frame.offsetBy(dx: -snapshot.bounds.minX, dy: -snapshot.bounds.minY).intersection(bounds)
+    }
+
+    // MARK: - 錄影設定
+
+    private func beginSetup(_ rect: CGRect) {
+        let model = RecordingSetupModel(options: .saved)
+        let panel = FirstMouseHostingView(rootView: RecordingSetupView(
+            model: model,
+            onStart: { [weak self] in self?.startRecording() },
+            onCancel: { [weak self] in self?.onFinish(.cancelled) },
+            onEndEditing: { [weak self] in self.map { _ = $0.window?.makeFirstResponder($0) } }))
+        addSubview(panel)
+        let setup = RecordingSetup(anchor: rect, model: model, panel: panel)
+        self.setup = setup
+        model.onChange = { [weak self, weak setup] in
+            guard let self, let setup else { return }
+            self.layoutSetup(setup)
+        }
+        layoutSetup(setup)
+    }
+
+    /// 依比例重算範圍、更新輸出尺寸與面板位置。
+    private func layoutSetup(_ setup: RecordingSetup) {
+        let options = setup.model.options
+        setup.rect = RecordingGeometry.pixelAligned(
+            RecordingGeometry.fitted(setup.anchor, ratio: options.aspectRatio.value, within: bounds),
+            scale: snapshot.scale, within: bounds)
+        setup.model.outputSize = RecordingGeometry.outputSize(
+            points: setup.rect.size, scale: snapshot.scale, format: options.format)
+        let size = setup.panel.fittingSize
+        setup.panel.frame = CGRect(
+            origin: RecordingGeometry.panelOrigin(
+                size: size, around: setup.rect.insetBy(dx: -2, dy: -2), in: bounds.insetBy(dx: 8, dy: 8), gap: 12),
+            size: size)
+        refresh()
+    }
+
+    /// 拖動整個範圍；推到螢幕邊緣就停住。
+    private func moveSetup(_ setup: RecordingSetup) {
+        guard let start = setup.moveStart, let cursor else { return }
+        let moved = Geometry.clamped(
+            setup.rect.offsetBy(dx: cursor.x - start.x, dy: cursor.y - start.y), in: bounds)
+        setup.anchor = setup.anchor.offsetBy(dx: moved.minX - setup.rect.minX, dy: moved.minY - setup.rect.minY)
+        setup.moveStart = cursor
+        layoutSetup(setup)
+    }
+
+    private func startRecording() {
+        guard let setup else { return }
+        setup.model.options.save()
+        onFinish(.record(snapshot, rect: setup.rect, options: setup.model.options))
+    }
+
+    private func drawSetup(_ setup: RecordingSetup) {
+        let dim = NSBezierPath(rect: bounds)
+        dim.append(NSBezierPath(rect: setup.rect))
+        dim.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.45).setFill()
+        dim.fill()
+        let border = NSBezierPath(rect: setup.rect.insetBy(dx: -1, dy: -1))
+        border.lineWidth = 2
+        NSColor.systemRed.setStroke()
+        border.stroke()
     }
 
     private func windowUnder(_ point: CGPoint) -> WindowInfo? {
         WindowHitTest.topmost(
             at: CGPoint(x: point.x + snapshot.bounds.minX, y: point.y + snapshot.bounds.minY), in: windows)
+    }
+}
+
+/// 錄影設定階段的狀態。`anchor` 是拖出的原始範圍（隨拖動平移），`rect` 是套用比例後實際要錄的範圍。
+private final class RecordingSetup {
+    var anchor: CGRect
+    var rect: CGRect
+    let model: RecordingSetupModel
+    let panel: NSView
+    /// 拖動範圍時上一次的游標位置。
+    var moveStart: CGPoint?
+
+    init(anchor: CGRect, model: RecordingSetupModel, panel: NSView) {
+        self.anchor = anchor
+        self.rect = anchor
+        self.model = model
+        self.panel = panel
     }
 }
 

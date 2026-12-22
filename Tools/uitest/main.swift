@@ -2,6 +2,7 @@
 // 由 run.sh 執行；參數為輸出資料夾。
 import AppKit
 import ApplicationServices
+import AVFoundation
 import ImageIO
 
 let outDir = URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)
@@ -333,6 +334,7 @@ func check(_ name: String, _ ok: Bool, _ detail: String = "") {
 }
 func finish() -> Never {
     closeOverlay()
+    restoreRecordingOptions()
     if editorRect != nil || textEditorRect != nil, frontmostIsSnip() { key(13, .maskCommand) }
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: saveDir.path(percentEncoded: false))
     onMain { restoreClipboard() }
@@ -2811,6 +2813,339 @@ func testMemory() {
 }
 
 /// 其他 App 蓋在測試視窗上方的視窗會干擾取樣；只列擁有者與範圍，不讀標題。
+// MARK: - 錄影
+
+/// 錄影設定存在 App 的偏好設定裡：每項從預設開始，結束時還原使用者原本的值。
+let snipDefaults = UserDefaults(suiteName: "local.snipgo.app")
+let savedRecordingOptions = snipDefaults?.data(forKey: "recordingOptions")
+func resetRecordingOptions() { snipDefaults?.removeObject(forKey: "recordingOptions") }
+func restoreRecordingOptions() {
+    if let savedRecordingOptions { snipDefaults?.set(savedRecordingOptions, forKey: "recordingOptions") } else { resetRecordingOptions() }
+}
+/// 只送 ⌃ 的按下或放開（系統會轉成 flagsChanged）。
+func controlKey(_ down: Bool) {
+    let e = CGEvent(keyboardEventSource: source, virtualKey: 59, keyDown: down)!
+    e.flags = down ? .maskControl : []
+    e.post(tap: .cghidEventTap)
+    pause(12)
+}
+/// 錄影中的紅框與控制條（statusBar 層）。
+var hudRects: [CGRect] { windowRects(pid: snipPID, layer: 25) }
+func redPixels(_ image: CGImage) -> Int {
+    var count = 0
+    for y in stride(from: 0, to: image.height, by: 2) {
+        for x in stride(from: 0, to: image.width, by: 2) {
+            let p = pixel(image, x, y)
+            if p[0] > 170, p[1] < 90, p[2] < 90 { count += 1 }
+        }
+    }
+    return count
+}
+func element(role: String, _ description: String) -> AXUIElement? {
+    find(AXUIElementCreateApplication(snipPID)) { e in
+        attribute(e, kAXRoleAttribute) as? String == role
+            && [kAXTitleAttribute, kAXDescriptionAttribute].contains { attribute(e, $0) as? String == description }
+    }
+}
+@discardableResult
+func pressSnip(_ title: String) -> Bool {
+    guard let b = button(title), let p = center(b) else { check("找到按鈕 \(title)", false); return false }
+    click(p); pause(200)
+    return true
+}
+func clipboardFile() -> URL? {
+    onMain { (pb.readObjects(forClasses: [NSURL.self]) as? [URL])?.first }
+}
+func waitForSaved(_ ext: String, after before: Set<String>, timeout: Int) -> String? {
+    _ = waitFor(timeout) { Set(savedFiles()).subtracting(before).contains { $0.hasSuffix(".\(ext)") } }
+    pause(200)
+    return Set(savedFiles()).subtracting(before).first { $0.hasSuffix(".\(ext)") }
+}
+func isSavedName(_ name: String, _ ext: String) -> Bool {
+    name.range(of: "^SnipGo_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}(_\\d+)?\\.\(ext)$", options: .regularExpression) != nil
+}
+/// 四象限顏色，`top`／`bottom` 為取樣的相對高度。
+func quadrants(_ image: CGImage, top: Double, bottom: Double, tolerance: Int = 40) -> (Bool, String) {
+    let points = [(0.25, top), (0.75, top), (0.25, bottom), (0.75, bottom)]
+    let samples = points.map { pixel(image, Int($0.0 * Double(image.width)), Int($0.1 * Double(image.height))) }
+    return (zip(samples, [red, green, blue, yellow]).allSatisfy { matches($0, $1, tolerance: tolerance) }, "\(samples)")
+}
+/// ⌃ 框選後等待設定面板。
+func openRecordingSetup(_ a: CGPoint, _ b: CGPoint) -> Bool {
+    closeOverlay()
+    guard openOverlay() != nil else { return false }
+    pause(250)
+    dragPointer(a, b, flags: .maskControl)
+    return waitFor(2000) { button("開始錄影") != nil } != nil && overlayUp
+}
+func outputSize() -> String? {
+    find(AXUIElementCreateApplication(snipPID)) { attribute($0, kAXDescriptionAttribute) as? String == "輸出尺寸" }
+        .flatMap { attribute($0, kAXValueAttribute) as? String }
+}
+// winA 四色交點在 (500,400)。
+let recordStart = CGPoint(x: 300, y: 250), recordEnd = CGPoint(x: 700, y: 500)
+
+func testRecordToggle() {
+    requireFront()
+    closeOverlay()
+    guard openOverlay() != nil else { check("錄影切換 overlay", false); return }
+    defer { controlKey(false); closeOverlay() }
+    pause(250)
+    // 灰色背景區，沒有紅色內容。
+    let a = CGPoint(x: 1000, y: 150), b = CGPoint(x: 1300, y: 350)
+    let area = CGRect(x: 990, y: 140, width: 320, height: 220)
+    mouse(.mouseMoved, a); pause(60); mouse(.leftMouseDown, a); pause(40)
+    for i in 1...10 {
+        let t = CGFloat(i) / 10
+        mouse(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)); pause(12)
+    }
+    pause(250)
+    let off = screenshot(area, "record-toggle-off.png").map(redPixels) ?? -1
+    controlKey(true); pause(250)
+    let on = screenshot(area, "record-toggle-on.png").map(redPixels) ?? -1
+    check("拖曳中按住 ⌃ 選取框變紅", off == 0 && on > 100, "off=\(off) on=\(on)")
+    check("按住 ⌃ 尺寸標籤顯示錄影", hasText("● 錄影  \(Int(300 * S)) × \(Int(200 * S))"))
+    controlKey(false); pause(250)
+    let released = screenshot(area, "record-toggle-released.png").map(redPixels) ?? -1
+    check("放開 ⌃ 恢復白框", released == 0, "\(released)")
+    let count = changeCount()
+    mouse(.leftMouseUp, b)
+    let clip = clipboard(after: count)
+    check("放開 ⌃ 後放開滑鼠仍是截圖", clip.map { $0.image.width == Int(300 * S) && $0.image.height == Int(200 * S) } == true,
+          clip.map { "\($0.image.width)x\($0.image.height)" } ?? "剪貼簿無影像")
+    check("截圖流程未進入錄影", button("開始錄影") == nil && hudRects.isEmpty)
+    _ = waitFor(1500) { dialRect != nil }
+    pause(350)
+}
+
+func testRecordMP4() {
+    requireFront()
+    resetRecordingOptions()
+    guard openRecordingSetup(recordStart, recordEnd) else { check("⌃ 框選後出現錄影設定", false); closeOverlay(); return }
+    check("⌃ 框選後出現錄影設定", true)
+    check("設定面板顯示輸出尺寸", outputSize() == "\(Int(400 * S)) × \(Int(250 * S))", outputSize() ?? "nil")
+    screenshot(CGRect(x: 200, y: 150, width: 700, height: 700), "record-setup.png")
+    pressSnip("16:9")
+    check("16:9 調整範圍與尺寸", waitFor(1000) { outputSize() == "\(Int(400 * S)) × \(Int(225 * S))" } != nil, outputSize() ?? "nil")
+    screenshot(CGRect(x: 200, y: 150, width: 700, height: 700), "record-setup-16x9.png")
+    let before = Set(savedFiles())
+    guard pressSnip("開始錄影") else { closeOverlay(); return }
+    let started = waitFor(3000) { !overlayUp && hudRects.count == 2 }
+    check("開始後 overlay 關閉、出現紅框與控制條", started != nil, "\(hudRects)")
+    guard started != nil else { return }
+    // 紅框在範圍外側 3pt。
+    let border = CGRect(x: 297, y: 259.5, width: 406, height: 231)
+    check("紅框貼著錄影範圍", hudRects.contains {
+        abs($0.minX - border.minX) <= 1 && abs($0.minY - border.minY) <= 1 && abs($0.width - border.width) <= 1 && abs($0.height - border.height) <= 1
+    }, "\(hudRects)")
+    pause(3000)
+    if let bar = hudRects.first(where: { $0.height < 60 }) { screenshot(bar.insetBy(dx: -8, dy: -8), "record-bar.png") }
+    guard pressSnip("停止錄影") else { return }
+    check("停止後控制條關閉", waitFor(1500) { hudRects.isEmpty } != nil)
+    guard let name = waitForSaved("mp4", after: before, timeout: 5000) else { check("存成 MP4", false); return }
+    check("MP4 檔名", isSavedName(name, "mp4"), name)
+    let url = saveDir.appending(path: name)
+    let asset = AVURLAsset(url: url)
+    let duration = asset.duration.seconds
+    check("影片長度約 3 秒", (2.6...4.0).contains(duration), String(format: "%.2fs", duration))
+    let size = asset.tracks(withMediaType: .video).first?.naturalSize
+    check("16:9 原解析度", size == CGSize(width: 400 * S, height: 225 * S), "\(size.map { "\($0)" } ?? "nil")")
+    let generator = AVAssetImageGenerator(asset: asset)
+    if let frame = try? generator.copyCGImage(at: CMTime(seconds: 1, preferredTimescale: 600), actualTime: nil) {
+        save(frame, "record-mp4-frame.png")
+        // 範圍 y 262.5–487.5，四色交點在高度 60% 處。
+        let (ok, detail) = quadrants(frame, top: 0.3, bottom: 0.85)
+        check("影片內容是錄影範圍", ok, detail)
+    } else { check("讀取影片畫面", false) }
+    check("剪貼簿是影片檔", clipboardFile()?.standardizedFileURL == url.standardizedFileURL, "\(clipboardFile().map { $0.path } ?? "nil")")
+    check("結果卡顯示存檔", waitFor(2000) { hasText("已存檔並複製 \(name)") } != nil)
+    if let r = dialRect { screenshot(r.insetBy(dx: -24, dy: -24).intersection(screen.frame), "record-result.png") }
+}
+
+func testRecordGIF() {
+    requireFront()
+    resetRecordingOptions()
+    guard openRecordingSetup(recordStart, recordEnd) else { check("GIF 錄影設定", false); closeOverlay(); return }
+    pressSnip("GIF")
+    check("GIF 以 1x 尺寸輸出", waitFor(1000) { outputSize() == "400 × 250" } != nil, outputSize() ?? "nil")
+    guard let toggle = element(role: kAXCheckBoxRole, "浮水印"), let p = center(toggle) else {
+        check("找到浮水印開關", false); closeOverlay(); return
+    }
+    click(p); pause(200)
+    pressSnip("往下斜")
+    guard let field = element(role: kAXTextFieldRole, "浮水印文字") ?? find(AXUIElementCreateApplication(snipPID), {
+        attribute($0, kAXRoleAttribute) as? String == kAXTextFieldRole
+    }), let fp = center(field) else { check("找到浮水印輸入框", false); closeOverlay(); return }
+    click(fp); pause(200)
+    // 貼上，避免受輸入法影響；同時驗證 ⌘V 轉送。
+    onMain { pb.clearContents(); pb.setString("WM", forType: .string) }
+    key(9, .maskCommand); pause(200)
+    check("浮水印可貼上文字", attribute(field, kAXValueAttribute) as? String == "WM", "\(attribute(field, kAXValueAttribute) ?? "nil" as CFTypeRef)")
+    screenshot(CGRect(x: 200, y: 150, width: 700, height: 700), "record-setup-gif.png")
+    key(36); pause(200)
+    check("輸入框按 Return 不開始錄影", overlayUp && hudRects.isEmpty)
+    let before = Set(savedFiles())
+    key(36)
+    check("Return 開始錄影", waitFor(3000) { !overlayUp && hudRects.count == 2 } != nil)
+    pause(2000)
+    selectionKey()
+    check("再按截圖快捷鍵停止錄影", waitFor(1500) { hudRects.isEmpty } != nil && !overlayUp)
+    guard let name = waitForSaved("gif", after: before, timeout: 8000) else { check("存成 GIF", false); return }
+    check("GIF 檔名", isSavedName(name, "gif"), name)
+    let url = saveDir.appending(path: name)
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let first = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { check("讀取 GIF", false); return }
+    let count = CGImageSourceGetCount(source)
+    let gif = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+    let delay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double ?? gif?[kCGImagePropertyGIFDelayTime] as? Double ?? 0
+    check("GIF 12 fps", (0.07...0.1).contains(delay), "delay=\(delay)")
+    check("GIF 張數符合長度", (20...40).contains(count), "\(count) 張")
+    check("GIF 尺寸", first.width == 400 && first.height == 250, "\(first.width)x\(first.height)")
+    save(first, "record-gif-frame.png")
+    // 四色交點在高度 60% 處（右下角另有 winB 的洋紅）。浮水印鋪滿畫面：每個象限多數是底色，也都有浮水印的字。
+    let quads: [(CGRect, NSColor)] = [
+        (CGRect(x: 20, y: 20, width: 160, height: 100), red), (CGRect(x: 220, y: 20, width: 160, height: 100), green),
+        (CGRect(x: 20, y: 160, width: 160, height: 80), blue), (CGRect(x: 220, y: 160, width: 120, height: 40), yellow),
+    ]
+    let stats = quads.map { rect, color -> (base: Double, marked: Int) in
+        var base = 0, marked = 0, total = 0
+        for y in stride(from: Int(rect.minY), to: Int(rect.maxY), by: 2) { for x in stride(from: Int(rect.minX), to: Int(rect.maxX), by: 2) {
+            if matches(pixel(first, x, y), color, tolerance: 40) { base += 1 } else { marked += 1 }
+            total += 1
+        } }
+        return (Double(base) / Double(total), marked)
+    }
+    check("GIF 內容是錄影範圍", stats.allSatisfy { $0.base > 0.6 }, "\(stats.map { String(format: "%.2f", $0.base) })")
+    check("GIF 浮水印鋪滿畫面", stats.allSatisfy { $0.marked > 20 }, "\(stats.map(\.marked))")
+    check("剪貼簿是 GIF 檔", clipboardFile()?.standardizedFileURL == url.standardizedFileURL)
+    check("設定被記住", snipDefaults?.data(forKey: "recordingOptions") != nil)
+}
+
+/// 灰階像素（原尺寸）。
+func grayPixels(_ image: CGImage) -> [UInt8] {
+    var buffer = [UInt8](repeating: 0, count: image.width * image.height)
+    buffer.withUnsafeMutableBytes { raw in
+        let context = CGContext(
+            data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return buffer
+}
+/// 水平與垂直相鄰像素差的平均，模糊時變小。
+func gradient(_ g: [UInt8], width: Int, height: Int) -> Double {
+    var sum = 0, count = 0
+    for y in 0..<(height - 1) { for x in 0..<(width - 1) {
+        let i = y * width + x
+        sum += abs(Int(g[i]) - Int(g[i + 1])) + abs(Int(g[i]) - Int(g[i + width]))
+        count += 2
+    } }
+    return Double(sum) / Double(count)
+}
+
+/// 錄影中每 100ms 換一次整片文字，最後停在一段文字上：最後一張畫面與螢幕截圖逐像素比對。
+func testRecordSharpness() {
+    requireFront()
+    resetRecordingOptions()
+    func page(_ seed: Int) -> [(String, CGPoint)] {
+        (0..<16).map { row in
+            let words = (0..<6).map { "Wd\((seed * 31 + row * 7 + $0 * 13) % 997)字" }.joined(separator: " ")
+            return (words, CGPoint(x: 24, y: 24 + CGFloat(row) * 17))
+        }
+    }
+    show(page(0), size: 12)
+    defer { onMain { textWindow.orderOut(nil) } }
+    // 奇數寬度＋4:3：範圍高度 309.75pt，不在像素格上。
+    let drag = CGRect(x: 701, y: 141, width: 413, height: 300)
+    guard openRecordingSetup(drag.origin, CGPoint(x: drag.maxX, y: drag.maxY)) else { check("清晰度錄影設定", false); closeOverlay(); return }
+    pressSnip("4:3")
+    let area = CGRect(x: drag.minX, y: drag.midY - 413 * 3 / 8, width: 413, height: 413 * 3 / 4)
+    let before = Set(savedFiles())
+    guard pressSnip("開始錄影"), waitFor(3000, { hudRects.count == 2 }) != nil else { check("清晰度開始錄影", false); return }
+    park()
+    for i in 1...20 {
+        onMain { ocrView.lines = page(i); ocrView.needsDisplay = true; textWindow.display() }
+        pause(100)
+    }
+    onMain { ocrView.lines = page(99); ocrView.needsDisplay = true; textWindow.display() }
+    pause(400)
+    // 多截一圈，比對時找最吻合的位移。
+    let margin: CGFloat = 4
+    let reference = screenshot(CGRect(x: floor(area.minX) - margin, y: floor(area.minY) - margin,
+                                      width: ceil(area.width) + margin * 2, height: ceil(area.height) + margin * 2), "record-sharp-screen.png")
+    pause(300)
+    guard pressSnip("停止錄影"), let name = waitForSaved("mp4", after: before, timeout: 5000), let reference else {
+        check("清晰度錄影存檔", false); return
+    }
+    let asset = AVURLAsset(url: saveDir.appending(path: name))
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let end = CMTimeSubtract(asset.duration, CMTime(value: 1, timescale: 600))
+    guard let frame = try? generator.copyCGImage(at: end, actualTime: nil) else { check("清晰度讀取畫面", false); return }
+    save(frame, "record-sharp-frame.png")
+    check("影片尺寸是範圍的原生像素", abs(CGFloat(frame.width) - area.width * S) <= 2 && abs(CGFloat(frame.height) - area.height * S) <= 2,
+          "\(frame.width)x\(frame.height)")
+    let a = grayPixels(frame), full = grayPixels(reference)
+    // 以中央一塊找位移，再比對整張。
+    let probe = (x: frame.width / 2 - 80, y: frame.height / 2 - 40, w: 160, h: 80)
+    var best = (dx: 0, dy: 0, error: Int.max)
+    let limit = Int(margin * S * 2)
+    for dy in 0...limit { for dx in 0...limit {
+        var error = 0
+        for y in 0..<probe.h { for x in 0..<probe.w {
+            let fi = (probe.y + y) * frame.width + probe.x + x
+            let ri = (probe.y + y + dy) * reference.width + probe.x + x + dx
+            error += abs(Int(a[fi]) - Int(full[ri]))
+        } }
+        if error < best.error { best = (dx, dy, error) }
+    } }
+    var b = [UInt8](repeating: 0, count: a.count)
+    for y in 0..<frame.height { for x in 0..<frame.width {
+        let ry = min(y + best.dy, reference.height - 1), rx = min(x + best.dx, reference.width - 1)
+        b[y * frame.width + x] = full[ry * reference.width + rx]
+    } }
+    let error = Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
+    let ratio = gradient(a, width: frame.width, height: frame.height) / gradient(b, width: frame.width, height: frame.height)
+    let bitRate = asset.tracks(withMediaType: .video).first?.estimatedDataRate ?? 0
+    check("錄影文字清晰", error < 3 && ratio > 0.9,
+          String(format: "平均誤差 %.2f 銳利度 %.2f 位元率 %.1fMbps", error, ratio, bitRate / 1_000_000))
+}
+
+func testRecordCancel() {
+    requireFront()
+    resetRecordingOptions()
+    let files = savedFiles()
+    if openRecordingSetup(recordStart, recordEnd) {
+        escape()
+        check("設定面板 Esc 取消", waitFor(1500) { !overlayUp } != nil && hudRects.isEmpty)
+    } else { check("設定面板 Esc 取消", false, "設定未出現"); closeOverlay() }
+    if openRecordingSetup(recordStart, recordEnd), let field = find(AXUIElementCreateApplication(snipPID), {
+        attribute($0, kAXRoleAttribute) as? String == kAXTextFieldRole
+    }), let toggle = element(role: kAXCheckBoxRole, "浮水印"), let p = center(toggle) {
+        click(p); pause(200)
+        if let fp = center(field) { click(fp); pause(200) }
+        escape()
+        check("輸入浮水印時 Esc 也取消", waitFor(1500) { !overlayUp } != nil && hudRects.isEmpty)
+    } else { check("輸入浮水印時 Esc 也取消", false, "設定未出現"); closeOverlay() }
+    // ⌃＋點視窗：以視窗範圍錄影。
+    closeOverlay()
+    if openOverlay() != nil {
+        pause(250)
+        let p = CGPoint(x: 800, y: 600)
+        mouse(.mouseMoved, p); pause(100)
+        mouse(.leftMouseDown, p, flags: .maskControl); pause(40); mouse(.leftMouseUp, p, flags: .maskControl)
+        let shown = waitFor(2000) { button("開始錄影") != nil } != nil
+        check("⌃＋點視窗出現設定", shown, "overlay=\(overlayUp)")
+        check("⌃＋點視窗以視窗範圍設定", outputSize() == "\(Int(300 * S)) × \(Int(250 * S))", outputSize() ?? "nil")
+        screenshot(CGRect(x: 550, y: 350, width: 600, height: 600), "record-window.png")
+        pressSnip("取消")
+        check("取消鈕關閉", waitFor(1500) { !overlayUp } != nil)
+    }
+    check("取消不產生檔案", savedFiles() == files)
+    check("取消後可再截圖", captureRegion(regionStart, regionEnd) != nil)
+}
+
 func foreignOverlays() -> [String] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     let area = CGRect(x: 0, y: 40, width: screen.frame.width, height: H - 120)
@@ -2833,6 +3168,7 @@ func run() {
         ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("option-keys", testOptionKeys), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("lock", testLock), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace), ("space-key", testSpaceKey),
+        ("record-toggle", testRecordToggle), ("record-mp4", testRecordMP4), ("record-gif", testRecordGIF), ("record-cancel", testRecordCancel), ("record-sharp", testRecordSharpness),
         ("latency", testLatency),
     ]
     let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery), ("progress", testEncodingProgress)]

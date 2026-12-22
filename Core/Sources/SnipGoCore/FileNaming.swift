@@ -3,7 +3,7 @@ import Foundation
 public enum FileNaming {
     /// `SnipGo_yyyy-MM-dd_HH-mm-ss.ext`；已存在時依序加上 `_2`、`_3`。
     public static func availableURL(
-        in folder: URL, date: Date, format: ImageFormat, timeZone: TimeZone = .current,
+        in folder: URL, date: Date, fileExtension: String, timeZone: TimeZone = .current,
         exists: (URL) -> Bool
     ) -> URL {
         let formatter = DateFormatter()
@@ -13,7 +13,7 @@ public enum FileNaming {
         let base = "SnipGo_\(formatter.string(from: date))"
 
         func url(_ name: String) -> URL {
-            folder.appending(path: "\(name).\(format.fileExtension)", directoryHint: .notDirectory)
+            folder.appending(path: "\(name).\(fileExtension)", directoryHint: .notDirectory)
         }
         var candidate = url(base)
         var sequence = 2
