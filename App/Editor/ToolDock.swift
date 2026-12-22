@@ -37,6 +37,9 @@ struct ToolDock: View {
         HStack(spacing: 5 * pixelUnit) {
             if !model.status.isEmpty {
                 PixelText(string: model.status, color: Color(hex: 0xffdc66))
+            } else if model.isSelectionLocked {
+                // 鎖定的標註不能改樣式。
+                PixelText(string: String(localized: "已鎖定"), color: Color(hex: 0x808aa2))
             } else {
                 options(for: model.activeKind)
             }

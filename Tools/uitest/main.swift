@@ -1941,6 +1941,65 @@ func testGroups() {
     onMain { textWindow.orderOut(nil) }
 }
 
+/// 鎖定：照常輸出，可點選但拖不動、改不了、刪不掉，可在上面畫新標註；可復原；群組整組或部分鎖定。
+func testLock() {
+    requireFront()
+    guard let canvas = openBlankEditor() else { check("鎖定：開啟標註", false); return }
+    tap("框線"); tap("紅色"); tap("實線"); slide("粗細", 0.1)
+    canvas.stroke((200, 100), (400, 200))
+    canvas.stroke((600, 100), (800, 200))
+    clickElement("圖層 2 鎖定切換")
+    check("鎖定圖層", rows(2) == ["框線 2", "框線 1（鎖定）"], "\(rows(2))")
+    tap("選取")
+    canvas.tapPixel(200, 150)
+    check("畫布點選鎖定的圖層：顯示已鎖定、沒有樣式選項", hasText("已鎖定") && button("綠色") == nil)
+    if frontmostIsSnip() { screenshot(canvas.frame, "lock-selected.png") }
+    canvas.stroke((200, 150), (200, 300))
+    canvas.stroke((200, 150), (200, 300), button: .right)
+    canvas.stroke((200, 150), (200, 300), flags: .maskCommand)
+    canvas.stroke((400, 200), (500, 300))
+    key(51); pause(250)
+    check("Delete 鍵刪不掉鎖定的圖層", rows(2) == ["框線 2", "框線 1（鎖定）"], "\(rows(2))")
+    tap("框線"); tap("藍色")
+    canvas.stroke((200, 150), (300, 250))
+    check("在鎖定的圖層上畫出新框線", rows(3) == ["框線 3", "框線 2", "框線 1（鎖定）"], "\(rows(3))")
+    escape(); pause(200)
+    clickElement("圖層 3")
+    check("清單點選鎖定的圖層顯示已鎖定", hasText("已鎖定") && button("綠色") == nil)
+    clickElement("圖層 3 刪除")
+    check("清單刪除鈕刪不掉鎖定的圖層", rows(3) == ["框線 3", "框線 2", "框線 1（鎖定）"], "\(rows(3))")
+    clickElement("圖層 3 鎖定切換")
+    check("解鎖", rowValue(3) == "框線 1", rowValue(3))
+    shortcut(6, .maskCommand)
+    check("復原回到鎖定", rowValue(3) == "框線 1（鎖定）", rowValue(3))
+    dragRow(1, to: 2, .onto)
+    check("鎖定：組成群組", rows(4) == ["群組 1", "框線 3（群組 1）", "框線 2（群組 1）", "框線 1（鎖定）"], "\(rows(4))")
+    clickElement("圖層 3 鎖定切換")
+    tap("選取")
+    canvas.stroke((300, 200), (300, 400))
+    clickElement("圖層 1 鎖定切換")
+    check("鎖定整組",
+          rows(4) == ["群組 1（鎖定）", "框線 3（群組 1）（鎖定）", "框線 2（群組 1）（鎖定）", "框線 1（鎖定）"], "\(rows(4))")
+    canvas.stroke((300, 400), (300, 500))
+    canvas.stroke((600, 150), (600, 300), button: .right)
+    if let r = elementFrame("圖層 1"), let last = elementFrame("圖層 4"), frontmostIsSnip() {
+        let area = CGRect(x: r.minX - 40, y: r.minY - 50, width: r.width + 80, height: last.maxY - r.minY + 70)
+        screenshot(area.intersection(CGRect(x: 0, y: 0, width: W, height: H)), "lock-panel.png")
+    }
+    guard let out = commitEditor() else { check("鎖定：輸出", false); return }
+    save(out.image, "lock.png")
+    check("鎖定的圖層照常輸出，拖曳、右鍵、⌘ 拖、拖角點都不動",
+          isRedInk(pixel(out.image, 200, 120)) && isPaper(pixel(out.image, 200, 290)) && isPaper(pixel(out.image, 500, 250)),
+          "\(pixel(out.image, 200, 120)) \(pixel(out.image, 200, 290)) \(pixel(out.image, 500, 250))")
+    check("部分鎖定的群組只移動未鎖定成員",
+          isBlueInk(pixel(out.image, 300, 400)) && isPaper(pixel(out.image, 250, 250)) && isRedInk(pixel(out.image, 600, 150)),
+          "\(pixel(out.image, 300, 400)) \(pixel(out.image, 250, 250)) \(pixel(out.image, 600, 150))")
+    check("整組鎖定後拖不動", isPaper(pixel(out.image, 300, 500)) && isPaper(pixel(out.image, 600, 300)),
+          "\(pixel(out.image, 300, 500)) \(pixel(out.image, 600, 300))")
+    closeDial()
+    onMain { textWindow.orderOut(nil) }
+}
+
 /// 移動群組的各種方式：選取工具拖、畫筆工具先點再拖、右鍵拖、⌘ 拖；都不畫新標註。
 func testGroupMove() {
     requireFront()
@@ -2771,7 +2830,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("option-keys", testOptionKeys), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("option-keys", testOptionKeys), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("lock", testLock), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace), ("space-key", testSpaceKey),
         ("latency", testLatency),

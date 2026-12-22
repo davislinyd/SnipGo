@@ -112,13 +112,16 @@ public struct AnnotationLayer: Equatable, Sendable, Identifiable {
     public let id: Int
     public var annotation: Annotation
     public var isHidden: Bool
+    /// 照常顯示與輸出，可以選取，但不能移動、修改或刪除。
+    public var isLocked: Bool
     /// 所屬群組；同群組的圖層在陣列中相鄰。
     public var group: Int?
 
-    public init(id: Int, annotation: Annotation, isHidden: Bool = false, group: Int? = nil) {
+    public init(id: Int, annotation: Annotation, isHidden: Bool = false, isLocked: Bool = false, group: Int? = nil) {
         self.id = id
         self.annotation = annotation
         self.isHidden = isHidden
+        self.isLocked = isLocked
         self.group = group
     }
 }
@@ -198,7 +201,7 @@ extension [AnnotationLayer] {
     }
 }
 
-/// 每次變更保存整份清單與底圖，復原涵蓋新增、移動、改樣式、排序、隱藏、刪除與交換底圖。
+/// 每次變更保存整份清單與底圖，復原涵蓋新增、移動、改樣式、排序、隱藏、鎖定、刪除與交換底圖。
 public struct AnnotationHistory: Equatable, Sendable {
     private struct Snapshot: Equatable, Sendable {
         var items: [AnnotationLayer]

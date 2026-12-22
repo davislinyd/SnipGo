@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.." || exit 1
 APP="$PWD/build/Build/Products/${CONFIG:-Debug}/SnipGo.app"
 OUT="$PWD/build/uitest/$(date +%Y%m%d-%H%M%S)"
 
-EDITOR_TESTS="annotate option-s option-keys redaction annotate-full zoom stage tools edit drag-move align shift multiline text-style layers groups group-move group-shift pip"
+EDITOR_TESTS="annotate option-s option-keys redaction annotate-full zoom stage tools edit drag-move align shift multiline text-style layers groups lock group-move group-shift pip"
 OVERLAY_TESTS="overlay loupe window fullscreen corners menu space space-key"
 DIAL_TESTS="dial save lifetime dial-keys ocr-behaviour"
 # 變更的檔案 → 要跑的項目；對不到的程式碼一律跑全部，寧可多跑。
@@ -35,7 +35,7 @@ tests_for() {
         App/CaptureSession.swift|App/Services/ClipboardWriter.swift|App/Services/BackgroundEncoding.swift|*/Encoder.swift|*/EditRecipe.swift)
             echo "$DIAL_TESTS annotate pip" ;;
         App/Overlay/*|App/Capture/ScreenCaptureService.swift|*/WindowHitTest.swift) echo "$OVERLAY_TESTS" ;;
-        App/Editor/LayerPanel.swift) echo layers groups group-move group-shift ;;
+        App/Editor/LayerPanel.swift) echo layers groups lock group-move group-shift ;;
         App/Editor/ToolDock.swift|App/Editor/PenView.swift|App/Editor/PixelArt.swift|App/Fonts/*) echo tools text-style stage annotate ;;
         App/Editor/StageView.swift) echo stage zoom annotate-full ;;
         App/Editor/*|*/Annotation.swift|*/AnnotationGeometry.swift|*/Renderer.swift) echo "$EDITOR_TESTS" ;;

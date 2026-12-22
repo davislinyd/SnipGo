@@ -100,7 +100,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         if let editingIndex, shown.indices.contains(editingIndex) { shown.remove(at: editingIndex) }
         Renderer.draw(shown, over: image, unit: unit, in: context)
         context.restoreGState()
-        if editingIndex == nil, let selected = model.selected { drawSelection(selected, in: context) }
+        if editingIndex == nil, let selected = model.selected {
+            drawSelection(selected, isLocked: model.isSelectionLocked, in: context)
+        }
         if let box = model.selectedGroup.map({ groupBox($0) }), !box.isNull { drawOutline(viewRect(box), in: context) }
         drawGuides(in: context)
     }
@@ -148,10 +150,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         context.stroke(outline)
     }
 
-    /// 選取框與握把只畫在畫面上，不進輸出。
-    private func drawSelection(_ annotation: Annotation, in context: CGContext) {
+    /// 選取框與握把只畫在畫面上，不進輸出。鎖定的只有外框。
+    private func drawSelection(_ annotation: Annotation, isLocked: Bool, in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
+        if isLocked { return drawOutline(viewRect(annotation.bounds(unit: unit)), in: context) }
         if case .line = annotation {} else { drawOutline(viewRect(annotation.bounds(unit: unit)), in: context) }
         for handle in annotation.handles(unit: unit) { drawHandle(viewPoint(handle), in: context) }
         if let grip = grip(of: annotation) {
@@ -218,7 +221,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         if event.clickCount == 2, handleDoubleClick(at: point) { return }
         if event.modifierFlags.contains(.command), beginMove(at: point) { return }
         // 移動握把可能落在影像外緣。
-        if let index = model.selection, let selected = model.selected {
+        if let index = model.selection, let selected = model.selected, !model.isSelectionLocked {
             if let grip = grip(of: selected), near(point, grip, Self.reach + 3) {
                 drag = .move(selected, index: index)
                 return
@@ -234,9 +237,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
 
         let target = imagePoint(point)
+        // 鎖定的選取項：選取工具點它維持選取不動；繪圖工具則照常在上面畫。
         if let index = model.selection, let selected = model.selected,
+           !(model.isSelectionLocked && model.tool != .select),
            selected.hits(target, tolerance: tolerance, unit: unit, includingInterior: model.tool == .select) {
-            if case .line = selected {
+            if model.isSelectionLocked {
+                drag = .none
+            } else if case .line = selected {
                 drag = .bend(selected, index: index)
             } else {
                 drag = .move(selected, index: index)
@@ -348,7 +355,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             model.selected?.hits(target, tolerance: tolerance, unit: unit, includingInterior: true) == true ? index : nil
         }
         if let selectedHit {
-            drag = .move(model.items[selectedHit].annotation, index: selectedHit)
+            drag = moving(selectedHit, asMember: false)
             return true
         }
         guard let index = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: true)
@@ -358,15 +365,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         return true
     }
 
-    /// 拖動第 `index` 層：群組成員整組移動。
-    private func moving(_ index: Int) -> Drag {
-        model.items[index].group.map { .moveGroup($0) } ?? .move(model.items[index].annotation, index: index)
+    /// 拖動第 `index` 層：群組成員整組移動；鎖定的不動。
+    private func moving(_ index: Int, asMember: Bool = true) -> Drag {
+        let layer = model.items[index]
+        if asMember, let group = layer.group { return .moveGroup(group) }
+        return layer.isLocked ? .none : .move(layer.annotation, index: index)
     }
 
-    /// 可見成員的外接矩形（像素），即畫面上的虛線外框。
-    private func groupBox(_ group: Int, in items: [AnnotationLayer]? = nil) -> CGRect {
+    /// 可見成員的外接矩形（像素），即畫面上的虛線外框；`excludingLocked` 時只算會移動的成員。
+    private func groupBox(_ group: Int, in items: [AnnotationLayer]? = nil, excludingLocked: Bool = false) -> CGRect {
         let items = items ?? model.items
-        return items.filter { $0.group == group && !$0.isHidden }
+        return items.filter { $0.group == group && !$0.isHidden && !(excludingLocked && $0.isLocked) }
             .reduce(CGRect.null) { $0.union($1.annotation.bounds(unit: unit)) }
     }
 
@@ -395,9 +404,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             let shift = aligning ? aligned(moving, offset: offset, others: others, in: items) : offset
             items[index].annotation = original.moved(by: shift)
         case .moveGroup(let group):
-            let others = items.indices.filter { items[$0].group != group }
-            let shift = aligning ? aligned(groupBox(group, in: items), offset: offset, others: others, in: items) : offset
-            for index in items.indices where items[index].group == group {
+            // 鎖定的成員不動，仍是對齊目標。
+            let others = items.indices.filter { items[$0].group != group || items[$0].isLocked }
+            let box = groupBox(group, in: items, excludingLocked: true)
+            let shift = aligning ? aligned(box, offset: offset, others: others, in: items) : offset
+            for index in items.indices where items[index].group == group && !items[index].isLocked {
                 items[index].annotation = items[index].annotation.moved(by: shift)
             }
         case .handle(let original, let index, let handle):
@@ -457,7 +468,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     /// 雙擊節點刪除；雙擊文字改內容。
     private func handleDoubleClick(at point: CGPoint) -> Bool {
-        if let index = model.selection, let selected = model.selected,
+        if let index = model.selection, let selected = model.selected, !model.isSelectionLocked,
            let handle = handleIndex(of: selected, at: point), let shorter = selected.removingNode(handle) {
             var items = model.items
             items[index].annotation = shorter
@@ -466,6 +477,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
         let target = imagePoint(point)
         guard let index = model.items.topmost(at: target, tolerance: tolerance, unit: unit, includingInterior: false),
+              !model.items[index].isLocked,
               case .text(let string, let origin, _, let colors) = model.items[index].annotation
         else { return false }
         model.selection = index

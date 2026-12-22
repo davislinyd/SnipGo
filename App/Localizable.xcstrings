@@ -65,6 +65,22 @@
         }
       }
     },
+    "%@（鎖定）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (locked)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（鎖定）"
+          }
+        }
+      }
+    },
     "%@（隱藏）" : {
       "localizations" : {
         "en" : {
@@ -317,6 +333,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "圖層 %lld 刪除"
+          }
+        }
+      }
+    },
+    "圖層 %lld 鎖定切換" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toggle layer %lld lock"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖層 %lld 鎖定切換"
           }
         }
       }
@@ -585,6 +617,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已複製 %lld 字"
+          }
+        }
+      }
+    },
+    "已鎖定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locked"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已鎖定"
           }
         }
       }

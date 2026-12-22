@@ -125,6 +125,11 @@ final class EditorModel {
         selection.flatMap { items.indices.contains($0) ? items[$0].annotation : nil }
     }
 
+    /// 選取中的圖層已鎖定：只顯示外框，不能移動或修改。
+    var isSelectionLocked: Bool {
+        selection.map { items.indices.contains($0) && items[$0].isLocked } ?? false
+    }
+
     /// 選項列作用的對象：選取中的標註，否則目前工具。
     var activeKind: AnnotationTool { selected?.tool ?? tool }
 
@@ -266,12 +271,25 @@ final class EditorModel {
         changeLayers { layers in for index in indices { layers[index].isHidden = hides } }
     }
 
+    /// 有任一成員未鎖定時全部鎖定，否則全部解鎖。
+    func toggleGroupLock(_ group: Int) {
+        let indices = members(of: group)
+        let locks = indices.contains { !items[$0].isLocked }
+        changeLayers { layers in for index in indices { layers[index].isLocked = locks } }
+    }
+
+    func toggleLock(at index: Int) {
+        changeLayers { $0[index].isLocked.toggle() }
+    }
+
     func removeLayer(at index: Int) {
+        guard !items[index].isLocked else { return }
         changeLayers { $0.remove(at: index) }
     }
 
+    /// 鎖定的成員留下。
     func removeGroup(_ group: Int) {
-        changeLayers { $0.removeAll { $0.group == group } }
+        changeLayers { $0.removeAll { $0.group == group && !$0.isLocked } }
     }
 
     /// 改完清單後，選取仍跟著原本那一層或群組；它被刪除、隱藏或解散時取消。

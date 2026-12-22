@@ -1,12 +1,12 @@
 import SnipGoCore
 import SwiftUI
 
-/// 圖層清單：列表由上到下對應畫面由上到下。點選、拖曳改順序或組成群組、顯示或隱藏、刪除。
+/// 圖層清單：列表由上到下對應畫面由上到下。點選、拖曳改順序或組成群組、顯示或隱藏、鎖定、刪除。
 struct LayerPanel: View {
     private static let rowHeight = 12 * pixelUnit
     private static let visibleRows = 8
     /// 固定大小，超過的列用捲動。
-    static let size = CGSize(width: 96 * pixelUnit, height: CGFloat(visibleRows) * rowHeight + 24 * pixelUnit)
+    static let size = CGSize(width: 108 * pixelUnit, height: CGFloat(visibleRows) * rowHeight + 24 * pixelUnit)
 
     /// 清單的一列：群組標題或一個圖層。
     private enum Row: Hashable {
@@ -31,6 +31,7 @@ struct LayerPanel: View {
         var value: String
         var color: AnnotationColor?
         var isHidden: Bool
+        var isLocked: Bool
         var isSelected: Bool
         var isMember: Bool
     }
@@ -78,22 +79,27 @@ struct LayerPanel: View {
         switch row {
         case .group(let group):
             let isHidden = items.allSatisfy { $0.group != group || $0.isHidden }
+            let isLocked = items.allSatisfy { $0.group != group || $0.isLocked }
             let name = String(localized: "群組 \(groups[group] ?? 0)")
+            var value = name
+            if isHidden { value = String(localized: "\(value)（隱藏）") }
+            if isLocked { value = String(localized: "\(value)（鎖定）") }
             return Line(
-                name: name, value: isHidden ? String(localized: "\(name)（隱藏）") : name, isHidden: isHidden,
+                name: name, value: value, isHidden: isHidden, isLocked: isLocked,
                 isSelected: model.selectedGroup == group, isMember: false)
         case .layer(let id):
             guard let index = items.firstIndex(where: { $0.id == id }) else {
-                return Line(name: "", value: "", isHidden: true, isSelected: false, isMember: false)
+                return Line(name: "", value: "", isHidden: true, isLocked: false, isSelected: false, isMember: false)
             }
             let layer = items[index]
             let name = layer.annotation.layerName(number: items.layerNumbers[id])
             var value = name
             if let group = layer.group { value = String(localized: "\(value)（群組 \(groups[group] ?? 0)）") }
             if layer.isHidden { value = String(localized: "\(value)（隱藏）") }
+            if layer.isLocked { value = String(localized: "\(value)（鎖定）") }
             return Line(
                 name: name, value: value, color: layer.annotation.layerColor, isHidden: layer.isHidden,
-                isSelected: model.selection == index, isMember: layer.group != nil)
+                isLocked: layer.isLocked, isSelected: model.selection == index, isMember: layer.group != nil)
         }
     }
 
@@ -106,6 +112,9 @@ struct LayerPanel: View {
         return HStack(spacing: pixelUnit) {
             icon("圖層 \(index + 1) 顯示切換", line.isHidden ? Self.eyeClosed : Self.eye) {
                 act(row, group: model.toggleGroupVisibility, layer: model.toggleVisibility)
+            }
+            icon("圖層 \(index + 1) 鎖定切換", line.isLocked ? Self.locked : Self.unlocked) {
+                act(row, group: model.toggleGroupLock, layer: model.toggleLock)
             }
             HStack(spacing: pixelUnit) {
                 if line.isMember { Color.clear.frame(width: 4 * pixelUnit) }
@@ -128,9 +137,12 @@ struct LayerPanel: View {
             .accessibilityLabel("圖層 \(index + 1)")
             .accessibilityValue(line.value)
             .accessibilityAddTraits(line.isSelected ? [.isButton, .isSelected] : .isButton)
+            // 鎖定的圖層不能刪除。
             icon("圖層 \(index + 1) 刪除", ToolDock.closeIcon) {
                 act(row, group: model.removeGroup, layer: model.removeLayer)
             }
+            .disabled(line.isLocked)
+            .opacity(line.isLocked ? 0.3 : 1)
         }
         .frame(height: Self.rowHeight)
         .background { if line.isSelected { PixelFrame() } }
@@ -245,6 +257,25 @@ struct LayerPanel: View {
         ".w.w.w.",
         "..www..",
         ".......",
+    ]
+    /// 未鎖定時是暗色的開鎖，不搶眼。
+    private static let unlocked = [
+        "..ddd..",
+        ".d...d.",
+        ".d.....",
+        "ddddddd",
+        "ddd.ddd",
+        "ddd.ddd",
+        "ddddddd",
+    ]
+    private static let locked = [
+        "..www..",
+        ".w...w.",
+        ".w...w.",
+        "wwwwwww",
+        "www.www",
+        "www.www",
+        "wwwwwww",
     ]
     private static let eyeClosed = [
         ".......",
