@@ -307,7 +307,9 @@ final class SelectionView: NSView {
             scale: snapshot.scale, within: bounds)
         setup.model.outputSize = RecordingGeometry.outputSize(
             points: setup.rect.size, scale: snapshot.scale, format: options.format)
-        let size = setup.panel.fittingSize
+        // 輸入框結束編輯的那次更新中，fittingSize 會暫時是 0；沿用目前尺寸，免得面板跳位。
+        let fitting = setup.panel.fittingSize
+        let size = fitting == .zero ? setup.panel.frame.size : fitting
         setup.panel.frame = CGRect(
             origin: RecordingGeometry.panelOrigin(
                 size: size, around: setup.rect.insetBy(dx: -2, dy: -2), in: bounds.insetBy(dx: 8, dy: 8), gap: 12),
