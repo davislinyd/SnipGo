@@ -91,6 +91,8 @@ h2{font:clamp(26px,4vw,36px)/1.3 var(--pixel);margin:6px 0 14px}
 .feature figure img{border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--line)}
 .feature figure.small img{max-width:min(420px,100%);margin:0 auto}
 .pair{display:grid;grid-template-columns:1fr 1.4fr;gap:16px;align-items:start}
+.feature figure.stack{display:grid;gap:16px}
+.feature figure video{display:block;width:100%;height:auto;border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--line)}
 
 /* RPG 對話框 */
 .dialog{background:var(--navy);color:#f4f1e6;padding:22px 26px;margin:0;font-size:15px;
@@ -160,8 +162,8 @@ footer{padding:40px 0 60px;color:var(--mute);font-size:14px;text-align:center;bo
   <div class="hero">
     <img class="icon" src="assets/icon.png" alt="SnipGo" width="112" height="112">
     <h1><span lang="zh-Hant">截圖，直接進剪貼簿。</span><span lang="en">Snip. Go.</span></h1>
-    <p class="lead" lang="zh-Hant">SnipGo 是原生 macOS 截圖工具。按下 <kbd>⌘⇧2</kbd> 拖一下，原圖就已經在剪貼簿裡；縮放、換格式、標註、OCR、存檔，都是之後才需要的選項。</p>
-    <p class="lead" lang="en">SnipGo is a native macOS screenshot tool. Press <kbd>⌘⇧2</kbd>, drag, and the image is already on your clipboard. Resizing, format, annotation, OCR and saving are all optional, afterwards.</p>
+    <p class="lead" lang="zh-Hant">SnipGo 是原生 macOS 截圖工具。按下 <kbd>⌘⇧2</kbd> 拖一下，原圖就已經在剪貼簿裡；縮放、換格式、標註、OCR、存檔，都是之後才需要的選項。框選時按住 <kbd>⌃</kbd>，同一個動作就變成錄影。</p>
+    <p class="lead" lang="en">SnipGo is a native macOS screenshot tool. Press <kbd>⌘⇧2</kbd>, drag, and the image is already on your clipboard. Resizing, format, annotation, OCR and saving are all optional, afterwards. Hold <kbd>⌃</kbd> while selecting and the same gesture records video.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/davislinyd/SnipGo/releases/latest/download/SnipGo.dmg">⬇ <span lang="zh-Hant">下載 DMG</span><span lang="en">Download DMG</span></a>
       <a class="btn" href="https://github.com/davislinyd/SnipGo">GitHub</a>
@@ -212,6 +214,23 @@ footer{padding:40px 0 60px;color:var(--mute);font-size:14px;text-align:center;bo
       <p lang="en">The loupe shows 15×15 native pixels around the cursor with coordinates and no interpolation. While dragging it outlines the exact capture edge, so buttons and rounded corners line up perfectly.</p>
     </div>
     <figure class="small"><img src="assets/loupe.webp" width="960" height="800" loading="lazy" alt="像素放大鏡對準長條圖圓角 · Pixel loupe on the rounded corner of a bar"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <div class="kicker">RECORD</div>
+      <h3><span lang="zh-Hant">按住 ⌃，框選就變錄影</span><span lang="en">Hold ⌃ to record instead</span></h3>
+      <p lang="zh-Hant">框選時按住 <kbd>⌃</kbd>，框線轉紅、進入錄影模式，放開 <kbd>⌃</kbd> 回到截圖。按著 <kbd>⌃</kbd> 放開滑鼠（或 <kbd>⌃</kbd>＋單擊視窗），範圍下方出現設定面板；範圍可以拖曳移動，選擇比例時以中心縮放、即時預覽。<kbd>Return</kbd> 開始，<kbd>Esc</kbd> 取消。</p>
+      <p lang="en">Hold <kbd>⌃</kbd> while selecting: the outline turns red and you are in recording mode; let go of <kbd>⌃</kbd> to go back to a screenshot. Release the mouse with <kbd>⌃</kbd> held (or <kbd>⌃</kbd>-click a window) and a settings panel appears under the region. Drag the region to move it; aspect ratios resize it around its center with a live preview. <kbd>Return</kbd> starts, <kbd>Esc</kbd> cancels.</p>
+      <ul lang="zh-Hant"><li>MP4（15／24／30／60 fps，預設 30）或 GIF（5–15 fps，預設 12）</li><li>比例：任意、16:9、4:3、1:1</li><li>文字浮水印斜向重複鋪滿畫面，可選 ↗／→／↘ 與透明度</li><li>按控制條的停止鈕或再按一次截圖快捷鍵結束；檔案存到存檔資料夾並複製到剪貼簿</li></ul>
+      <ul lang="en"><li>MP4 (15 / 24 / 30 / 60 fps, 30 by default) or GIF (5–15 fps, 12 by default)</li><li>Aspect ratio: free, 16:9, 4:3, 1:1</li><li>A text watermark tiled diagonally across the frame, angled ↗ / → / ↘ with adjustable opacity</li><li>Stop from the floating control bar or press the capture shortcut again; the file is saved to your save folder and copied to the clipboard</li></ul>
+      <p lang="zh-Hant">錄影範圍對齊實體像素，文字保持銳利；不錄音，SnipGo 自己的控制條不會入鏡。</p>
+      <p lang="en">The region snaps to physical pixels so text stays sharp. No audio is recorded, and SnipGo's own controls never appear in the video.</p>
+    </div>
+    <figure class="stack">
+      <video src="assets/record.mp4" poster="assets/record-poster.webp" width="1512" height="850" autoplay muted loop playsinline aria-label="SnipGo 錄下的 16:9 示範影片，帶斜向 SnipGo 浮水印 · A 16:9 clip recorded by SnipGo with a diagonal SnipGo watermark"></video>
+      <img src="assets/record.webp" width="1800" height="1426" loading="lazy" alt="錄影設定面板：MP4 30 fps、16:9、浮水印 SnipGo · Recording settings: MP4 30 fps, 16:9, watermark SnipGo">
+    </figure>
   </div>
 
   <div class="feature">
@@ -296,6 +315,9 @@ footer{padding:40px 0 60px;color:var(--mute);font-size:14px;text-align:center;bo
       <tr><td><kbd>⌘⇧1</kbd></td><td lang="zh-Hant">全螢幕截圖（單擊擷取）</td><td lang="en">Full screen (click to capture)</td></tr>
       <tr><td><kbd>Space</kbd></td><td lang="zh-Hant">框選時改選整個螢幕</td><td lang="en">Whole screen while selecting</td></tr>
       <tr><td><kbd>⌥</kbd></td><td lang="zh-Hant">框選時顯示像素放大鏡</td><td lang="en">Pixel loupe while selecting</td></tr>
+      <tr><td><kbd>⌃</kbd></td><td lang="zh-Hant">框選時改為錄影</td><td lang="en">Record while selecting</td></tr>
+      <tr><td><kbd>Return</kbd> <kbd>Esc</kbd></td><td lang="zh-Hant">錄影設定：開始／取消</td><td lang="en">Recording setup: start / cancel</td></tr>
+      <tr><td><kbd>⌘⇧2</kbd></td><td lang="zh-Hant">錄影中：停止錄影</td><td lang="en">While recording: stop</td></tr>
       <tr><td><kbd>⌥1</kbd> <kbd>⌥2</kbd> <kbd>⌥3</kbd></td><td lang="zh-Hant">100%／75%／50%</td><td lang="en">100% / 75% / 50%</td></tr>
       <tr><td><kbd>⌥P</kbd> <kbd>⌥J</kbd></td><td>PNG／JPG</td></tr>
       <tr><td><kbd>⌥S</kbd></td><td lang="zh-Hant">存到 ~/Pictures/SnipGo</td><td lang="en">Save to ~/Pictures/SnipGo</td></tr>
