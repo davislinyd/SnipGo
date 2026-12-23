@@ -8,6 +8,7 @@
 # DRY_RUN=1 只列出會跑哪些項目。
 # 資源用量另行指定：run.sh idle memory idle-after（約 7 分鐘）。CONFIG=Release 測 Release 建置。
 # run.sh heap 檢查物件是否釋放（僅 Debug 建置）；run.sh gallery 擷取各畫面供目視檢查。
+# run.sh permission-guide 檢查權限導引與重新啟動（會重新啟動 SnipGo，只能單獨或放最後指定）。
 # DIAL_SECONDS 指定縮圖卡片停留秒數（預設 6），例如 DIAL_SECONDS=2 run.sh lifetime。
 # APP_ARGS 可附加啟動參數，例如 "-NSRequiresAquaSystemAppearance YES" 強制淺色。
 set -u
@@ -24,7 +25,8 @@ tests_for() {
     case "$1" in
         docs/*|*.md|.gitignore|Core/Tests/*|Core/Package.swift|Tools/make-icon.swift|Tools/release.sh) ;;
         Tools/uitest/*) echo "注意：$1 有修改，受影響的項目請另外指定" >&2 ;;
-        App/Settings/*|App/Services/AppLanguage.swift|App/Capture/PermissionGate.swift) echo shortcuts ;;
+        App/Settings/*|App/Services/AppLanguage.swift) echo shortcuts ;;
+        App/Capture/PermissionGate.swift|App/Capture/PermissionGuide.swift|App/Services/Relaunch.swift) echo shortcuts permission-guide ;;
         App/SnipGoApp.swift|App/Services/Updater.swift) echo menubar shortcuts ;;
         App/HotKey/*|*/Shortcut.swift) echo shortcuts dial-keys overlay ;;
         App/Services/FileSaver.swift|*/FileNaming.swift) echo save shortcuts record-mp4 record-gif ;;

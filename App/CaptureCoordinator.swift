@@ -14,6 +14,7 @@ final class CaptureCoordinator {
     private let hotKeys = HotKeyCenter()
     @ObservationIgnored private var hotKeyIDs: [CaptureAction: UInt32] = [:]
     @ObservationIgnored private lazy var settings = SettingsController(coordinator: self)
+    @ObservationIgnored private lazy var permissionGuide = PermissionGuideController(coordinator: self)
     private let overlay = SelectionOverlayController()
     @ObservationIgnored private lazy var speedDial = SpeedDialController(hotKeys: hotKeys)
     private let editor = EditorController()
@@ -31,7 +32,7 @@ final class CaptureCoordinator {
     func start() {
         resumeHotKeys()
         Log.app.notice("launch: permission=\(PermissionGate.isGranted, privacy: .public) hotKeyErrors=\(self.hotKeyErrors.count, privacy: .public)")
-        if !PermissionGate.isGranted { PermissionGate.showGuide() }
+        permissionGuide.showAtLaunch()
     }
 
     func captureSelection() {
@@ -166,7 +167,7 @@ final class CaptureCoordinator {
             return false
         }
         guard PermissionGate.isGranted else {
-            PermissionGate.showGuide()
+            permissionGuide.show()
             return false
         }
         isCapturing = true
@@ -222,6 +223,8 @@ final class CaptureCoordinator {
     func shortcut(_ action: CaptureAction) -> Shortcut { shortcuts[action] ?? action.defaultShortcut }
 
     func showSettings() { settings.show() }
+
+    func showPermissionGuide() { permissionGuide.show() }
 
     /// 錄製新組合期間暫停，否則按下目前的組合會直接截圖。
     func pauseHotKeys() {

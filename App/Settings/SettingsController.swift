@@ -192,7 +192,7 @@ private struct SettingsView: View {
                     if model.isPermissionGranted {
                         Text("已允許")
                     } else {
-                        Button("允許…") { PermissionGate.showGuide() }
+                        Button("允許…") { coordinator.showPermissionGuide() }
                     }
                 }
             }
@@ -213,7 +213,7 @@ private struct SettingsView: View {
 }
 
 /// 不用系統的 `.glass`：視窗非作用中時文字會變灰，看起來像停用。
-private struct GlassCapsuleStyle: ButtonStyle {
+struct GlassCapsuleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             // LabeledContent 會把內容設成次要色，用 .primary 仍是灰的。

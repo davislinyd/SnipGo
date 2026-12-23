@@ -1,16 +1,16 @@
 import AppKit
+import ScreenCaptureKit
 
 enum PermissionGate {
+    /// 啟動時的狀態；之後在系統設定開啟權限，同一程序內仍回傳 false。
     static var isGranted: Bool { CGPreflightScreenCaptureAccess() }
 
-    static func showGuide() {
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Snip Go 需要螢幕錄製權限")
-        alert.informativeText = String(localized: "到「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」開啟 Snip Go，然後重新啟動 Snip Go。")
-        alert.addButton(withTitle: String(localized: "打開系統設定"))
-        alert.addButton(withTitle: String(localized: "稍後"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+    /// 即時反映系統設定的開關：未授權時取內容會失敗。
+    static func probe() async -> Bool {
+        (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)) != nil
+    }
+
+    static func openSettings() {
         // 讓 SnipGo 出現在系統設定的清單中。
         CGRequestScreenCaptureAccess()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {

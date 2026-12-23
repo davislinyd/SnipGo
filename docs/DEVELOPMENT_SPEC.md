@@ -136,7 +136,7 @@
 ## 8. 系統整合
 
 - 選單列常駐，無 Dock 圖示。選單：兩種截圖、設定、檢查更新、版本、結束。執行中再次開啟 App（Finder、Spotlight）也會打開設定，選單列圖示被系統隱藏時仍找得到。
-- 未授權螢幕錄製時顯示引導，可開啟系統設定；授權後需重新啟動 App。
+- 未授權螢幕錄製時顯示導引視窗（啟動時、按截圖快捷鍵時、設定的「允許…」）：列出步驟並可開啟系統設定，每秒檢查權限，開啟後切換為「重新啟動 Snip Go」。走過導引後第一次已授權的啟動顯示一次快捷鍵介紹（`pendingShortcutIntro`）。黑箱測試以啟動參數 `-showPermissionGuide YES` 在已授權時打開導引。
 - 介面語言：英文與繁體中文，預設跟隨系統，兩者皆非時用英文。字串在 `App/Localizable.xcstrings`，以中文原文為 key，新增字串須同時寫 `en` 與 `zh-Hant` 值（XcodeGen 產生的 knownRegions 沒有 zh-Hant，不寫值就不會產出 `zh-Hant.lproj`）；`String` 型別的字面值要用 `String(localized:)`。設定「語言」寫入 App 自己的 `AppleLanguages`（與系統設定的 App 語言同一個值），重新啟動後套用。
 - 更新：Sparkle 每天檢查一次 `releases/latest/download/appcast.xml`，有新版時詢問（剛啟動或閒置時直接跳出視窗；其他時候只在選單列圖示加點、選單項目改為「安裝新版本 x.y.z…」，避免視窗被壓在其他 App 後面）；更新視窗與系統元件跟著 App 選用的語系；下載的 DMG 須通過 EdDSA 簽章（公鑰在 `App/Info.plist`）與同一 Developer ID 簽章檢查才會替換 App 並重新啟動。
 - 快捷鍵以 Carbon `RegisterEventHotKey` 註冊；截圖快捷鍵失敗時顯示在選單，面板快捷鍵失敗只記 log。

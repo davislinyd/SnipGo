@@ -2524,6 +2524,85 @@ func testShortcuts() {
     closeOverlay()
 }
 
+/// 會重新啟動 SnipGo，之後的項目找不到原本的程序，所以只能單獨指定。測試機已授權，導引直接進入「權限已開啟」頁。
+func testPermissionGuide() {
+    let titles: Set<String> = ["Snip Go 導引", "Snip Go Setup"]
+    func running(except old: pid_t) -> pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "local.snipgo.app")
+            .first { !$0.isTerminated && $0.processIdentifier != old }?.processIdentifier
+    }
+    func guide(_ pid: pid_t) -> AXUIElement? {
+        (attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement])?
+            .first { titles.contains(attribute($0, kAXTitleAttribute) as? String ?? "") }
+    }
+    func frame(_ e: AXUIElement) -> CGRect {
+        var point = CGPoint.zero, size = CGSize.zero
+        if let p = attribute(e, kAXPositionAttribute) { AXValueGetValue(p as! AXValue, .cgPoint, &point) }
+        if let s = attribute(e, kAXSizeAttribute) { AXValueGetValue(s as! AXValue, .cgSize, &size) }
+        return CGRect(origin: point, size: size)
+    }
+    func element(_ window: AXUIElement, role: String, _ match: (String) -> Bool) -> AXUIElement? {
+        find(window) { e in
+            attribute(e, kAXRoleAttribute) as? String == role
+                && [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains { match(attribute(e, $0) as? String ?? "") }
+        }
+    }
+    func pendingIntro() -> Bool {
+        let p = Process()
+        p.executableURL = URL(filePath: "/usr/bin/defaults")
+        p.arguments = ["read", "local.snipgo.app", "pendingShortcutIntro"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+
+    // 程序結束後 bundleURL 會變成 nil，要先取。
+    guard let bundle = snip.bundleURL else { check("取得 SnipGo 路徑", false); return }
+    snip.terminate()
+    _ = waitFor(5000) { snip.isTerminated }
+    let open = Process()
+    open.executableURL = URL(filePath: "/usr/bin/open")
+    open.arguments = ["-n", bundle.path(percentEncoded: false), "--args", "-showPermissionGuide", "YES", "-AppleLanguages", "(zh-Hant)"]
+    try? open.run()
+    var first: pid_t = 0
+    var window: AXUIElement?
+    _ = waitFor(20000) {
+        guard let pid = running(except: snipPID) else { return false }
+        first = pid
+        window = guide(pid).flatMap { element($0, role: kAXStaticTextRole) { $0 == "權限已開啟" } != nil ? $0 : nil }
+        return window != nil
+    }
+    guard let granted = window else { check("已授權時導引顯示「權限已開啟」", false); return }
+    check("已授權時導引顯示「權限已開啟」", true)
+    pause(300)
+    screenshot(frame(granted), "permission-guide-granted.png")
+    // 系統的權限確認視窗可能蓋在導引上，改用輔助使用動作按下；App 隨即結束，回傳值不可靠。
+    guard let restart = element(granted, role: kAXButtonRole, { $0 == "重新啟動 Snip Go" }) else {
+        check("找到「重新啟動 Snip Go」", false); return
+    }
+    AXUIElementPerformAction(restart, kAXPressAction as CFString)
+    var second: pid_t = 0
+    window = nil
+    let elapsed = waitFor(20000) {
+        guard let pid = running(except: first), running(except: pid) == nil else { return false }
+        second = pid
+        window = guide(pid).flatMap { element($0, role: kAXStaticTextRole) { $0.contains("⌘") || $0.contains("⌃") } != nil ? $0 : nil }
+        return window != nil
+    }
+    guard let intro = window else { check("重新啟動後顯示快捷鍵介紹", false); return }
+    check("重新啟動後顯示快捷鍵介紹", true, "\(elapsed ?? -1)ms pid \(first)→\(second)")
+    pause(300)
+    screenshot(frame(intro), "permission-guide-intro.png")
+    check("介紹顯示後清除旗標", !pendingIntro())
+    guard let done = element(intro, role: kAXButtonRole, { $0 == "完成" || $0 == "Done" }),
+          AXUIElementPerformAction(done, kAXPressAction as CFString) == .success else {
+        check("按下「完成」", false); return
+    }
+    check("按「完成」關閉導引", waitFor(3000) { guide(second) == nil } != nil)
+}
+
 func testGallery() {
     requireFront()
     show([("版本 0.1.0 發佈說明", CGPoint(x: 30, y: 30)), ("螢幕截圖、標註與文字辨識", CGPoint(x: 30, y: 80))], size: 22)
@@ -3192,7 +3271,7 @@ func run() {
         ("record-toggle", testRecordToggle), ("record-mp4", testRecordMP4), ("record-gif", testRecordGIF), ("record-cancel", testRecordCancel), ("record-sharp", testRecordSharpness),
         ("latency", testLatency),
     ]
-    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery), ("progress", testEncodingProgress)]
+    let optional: [(String, () -> Void)] = [("idle", testIdle), ("memory", testMemory), ("idle-after", testIdle), ("heap", testHeap), ("gallery", testGallery), ("progress", testEncodingProgress), ("permission-guide", testPermissionGuide)]
     // 第二個之後的參數指定只跑哪些項目；未指定則執行 tests 全部。
     let only = Set(CommandLine.arguments.dropFirst(2))
     let selected = only.isEmpty ? tests : (tests + optional).filter { only.contains($0.0) }
