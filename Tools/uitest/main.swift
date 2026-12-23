@@ -2342,15 +2342,33 @@ func testMenu() {
     pause(600)
 }
 
+/// 選單列放不下時，系統把新啟動的狀態列圖示收進「<<」，收起的圖示不在 AXExtrasMenuBar 裡。
+func menuBarAgentButton(_ description: String) -> AXUIElement? {
+    guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first else { return nil }
+    let ax = AXUIElementCreateApplication(agent.processIdentifier)
+    guard let bar = attribute(ax, "AXExtrasMenuBar") else { return nil }
+    return (attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first {
+        attribute($0, kAXDescriptionAttribute) as? String == description
+    }
+}
+
 func testMenuBar() {
     requireFront()
     let app = AXUIElementCreateApplication(snipPID)
     AXUIElementSetMessagingTimeout(app, 1)
-    // 剛啟動時狀態列圖示可能尚未登記。
+    // 剛啟動時狀態列圖示可能尚未登記；被收進「<<」時先展開，測完收回。
     var item: AXUIElement?
+    var revealed = false
+    defer {
+        if revealed, let hide = menuBarAgentButton("Hide Menu Bar Items") { AXUIElementPerformAction(hide, kAXPressAction as CFString) }
+    }
     _ = waitFor(8000) {
-        guard let bar = attribute(app, "AXExtrasMenuBar") else { return false }
-        item = (attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first
+        if let bar = attribute(app, "AXExtrasMenuBar") {
+            item = (attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first
+        }
+        if item == nil, !revealed, let show = menuBarAgentButton("Show Hidden Menu Bar Items") {
+            revealed = AXUIElementPerformAction(show, kAXPressAction as CFString) == .success
+        }
         return item != nil
     }
     guard let item else { check("找到選單列圖示", false); return }
@@ -2387,7 +2405,7 @@ func settingsWindow() -> AXUIElement? {
     return attribute(window, kAXTitleAttribute) as? String == "設定" ? window : nil
 }
 var settingsOpen: Bool { windowRects(pid: snipPID, layer: 3).contains { $0.width == 440 } }
-/// 再次開啟執行中的 App 會打開設定視窗（選單列圖示在測試中讀不到，見規格 §14）。
+/// 再次開啟執行中的 App 會打開設定視窗。
 func openSettings() -> AXUIElement? {
     if let w = settingsWindow() { return w }
     guard let url = snip.bundleURL else { return nil }
