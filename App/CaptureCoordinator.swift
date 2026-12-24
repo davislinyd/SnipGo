@@ -191,6 +191,7 @@ final class CaptureCoordinator {
         guard !isCapturing else { return }
         speedDial.show(
             session,
+            onCrop: { [weak self] in self?.crop(session) },
             onAnnotate: { [weak self] in self?.annotate(session) },
             onEditText: { [weak self] in self?.editText(session) },
             onStash: { [weak self] in self?.stash(session) })
@@ -207,6 +208,12 @@ final class CaptureCoordinator {
         guard let text = session.recognizedText else { return }
         speedDial.dismiss()
         textEditor.show(text, clipboard: clipboard)
+    }
+
+    /// 快速裁剪：開啟標註舞台並直接進入裁剪模式，確認後即複製並回到面板。
+    private func crop(_ session: CaptureSession) {
+        speedDial.dismiss()
+        editor.show(session, stash: stash, startCropping: true) { [weak self] in self?.showSpeedDial(session) }
     }
 
     /// 標註完成後面板重新出現，供存檔、改格式或辨識已遮蔽的影像。

@@ -23,8 +23,8 @@ final class SpeedDialController {
     }
 
     func show(
-        _ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void,
-        onStash: @escaping () -> Void
+        _ session: CaptureSession, onCrop: @escaping () -> Void, onAnnotate: @escaping () -> Void,
+        onEditText: @escaping () -> Void, onStash: @escaping () -> Void
     ) {
         dismiss()
         let panel = SpeedDialPanel(
@@ -39,14 +39,14 @@ final class SpeedDialController {
         panel.onSwipeAway = { [weak self] in self?.close() }
 
         let content = FirstMouseHostingView(rootView: SpeedDialView(
-            session: session, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash,
+            session: session, onCrop: onCrop, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash,
             onClose: { [weak self] in self?.close() }))
         let size = content.fittingSize
         panel.contentView = content
         self.panel = panel
         present(panel, size: size)
         startCountdown(for: panel, session: session)
-        registerKeys(session, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash)
+        registerKeys(session, onCrop: onCrop, onAnnotate: onAnnotate, onEditText: onEditText, onStash: onStash)
     }
 
     /// 立即移除所有面板，回傳視窗編號供下一次擷取排除。
@@ -85,11 +85,12 @@ final class SpeedDialController {
 
     /// 面板不會成為 key，收不到一般按鍵，只能暫時註冊全域快捷鍵；面板關閉時立即解除。
     private func registerKeys(
-        _ session: CaptureSession, onAnnotate: @escaping () -> Void, onEditText: @escaping () -> Void,
-        onStash: @escaping () -> Void
+        _ session: CaptureSession, onCrop: @escaping () -> Void, onAnnotate: @escaping () -> Void,
+        onEditText: @escaping () -> Void, onStash: @escaping () -> Void
     ) {
         let keys: [(Int, () -> Void)] = [
             (kVK_ANSI_S, { session.save() }),
+            (kVK_ANSI_C, onCrop),
             (kVK_ANSI_A, onAnnotate),
             (kVK_ANSI_O, { session.recognizeText() }),
             (kVK_ANSI_1, { session.select(.full) }),

@@ -16,15 +16,17 @@ extension Renderer {
     /// 失敗時回傳 nil，不退回未遮蔽的原圖。
     @concurrent
     nonisolated static func thumbnailInBackground(
-        _ original: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, fitting limit: CGSize
+        _ original: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, crop: CGRect? = nil, fitting limit: CGSize
     ) async -> CGImage? {
-        thumbnail(original, layers, unit: unit, fitting: limit)
+        thumbnail(original, layers, unit: unit, crop: crop, fitting: limit)
     }
 
     @concurrent
     nonisolated static func annotatedInBackground(
-        _ original: CGImage, _ layers: [AnnotationLayer], unit: CGFloat
+        _ original: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, crop: CGRect? = nil
     ) async -> CGImage? {
-        layers.isEmpty ? original : annotated(original, layers, unit: unit)
+        let area = crop.flatMap { CropGeometry.normalized($0, in: CGSize(width: original.width, height: original.height)) }
+        if layers.isEmpty { return area.map { original.cropping(to: $0) } ?? original }
+        return annotated(original, layers, unit: unit, crop: area)
     }
 }

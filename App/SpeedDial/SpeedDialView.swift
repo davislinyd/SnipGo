@@ -7,6 +7,7 @@ struct SpeedDialView: View {
     private static let thumbnailSize = CGSize(width: 256, height: 150)
 
     let session: CaptureSession
+    let onCrop: () -> Void
     let onAnnotate: () -> Void
     let onEditText: () -> Void
     /// 暫存含標註的結果，供貼到下一張截圖。
@@ -37,8 +38,9 @@ struct SpeedDialView: View {
                 }
             }
             Divider()
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
                 ActionButton("存檔", systemImage: "square.and.arrow.down", shortcut: "⌥S") { session.save() }
+                ActionButton("裁剪", systemImage: "crop", shortcut: "⌥C", action: onCrop)
                 ActionButton("標註", systemImage: "pencil.tip.crop.circle", shortcut: "⌥A", action: onAnnotate)
                 ActionButton("OCR", systemImage: "text.viewfinder", shortcut: "⌥O") { session.recognizeText() }
                 ActionButton("暫存", systemImage: "rectangle.on.rectangle", shortcut: "⌥K", action: onStash)
@@ -171,7 +173,7 @@ private struct ActionButton: View {
                 Image(systemName: systemImage)
                     .font(.system(size: 18, weight: .medium))
                     .frame(height: 22)
-                Text(title).font(.system(size: 11))
+                Text(title).font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.85)
                 Text(shortcut).font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)

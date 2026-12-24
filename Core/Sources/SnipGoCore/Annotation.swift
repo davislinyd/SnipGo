@@ -201,44 +201,55 @@ extension [AnnotationLayer] {
     }
 }
 
-/// 每次變更保存整份清單與底圖，復原涵蓋新增、移動、改樣式、排序、隱藏、鎖定、刪除與交換底圖。
+/// 每次變更保存整份清單、底圖與裁剪範圍，復原涵蓋新增、移動、改樣式、排序、隱藏、鎖定、刪除、交換底圖與裁剪。
 public struct AnnotationHistory: Equatable, Sendable {
     private struct Snapshot: Equatable, Sendable {
         var items: [AnnotationLayer]
         var base: Backdrop?
+        var crop: CGRect?
     }
 
     private var current: Snapshot
     private var past: [Snapshot]
     private var future: [Snapshot] = []
 
-    /// 既有的標註可依建立順序逐一復原；底圖不在其中。
-    public init(items: [AnnotationLayer] = [], base: Backdrop? = nil) {
-        current = Snapshot(items: items, base: base)
+    /// 既有的標註可依建立順序逐一復原；底圖與裁剪不在其中。
+    public init(items: [AnnotationLayer] = [], base: Backdrop? = nil, crop: CGRect? = nil) {
+        current = Snapshot(items: items, base: base, crop: crop)
         let ids = items.map(\.id).sorted()
         past = ids.indices.map { count in
             let kept = Set(ids.prefix(count))
-            return Snapshot(items: items.filter { kept.contains($0.id) }, base: base)
+            return Snapshot(items: items.filter { kept.contains($0.id) }, base: base, crop: crop)
         }
     }
 
     public var items: [AnnotationLayer] { current.items }
     /// nil 代表原圖。
     public var base: Backdrop? { current.base }
+    /// nil 代表完整底圖（未裁剪）。
+    public var crop: CGRect? { current.crop }
 
     public var canUndo: Bool { !past.isEmpty }
     public var canRedo: Bool { !future.isEmpty }
 
     public mutating func apply(_ changed: [AnnotationLayer]) {
-        apply(changed, base: base)
+        apply(changed, base: base, crop: crop)
     }
 
     public mutating func apply(_ changed: [AnnotationLayer], base: Backdrop?) {
-        let next = Snapshot(items: changed, base: base)
+        apply(changed, base: base, crop: crop)
+    }
+
+    public mutating func apply(_ changed: [AnnotationLayer], base: Backdrop?, crop: CGRect?) {
+        let next = Snapshot(items: changed, base: base, crop: crop)
         guard next != current else { return }
         past.append(current)
         current = next
         future = []
+    }
+
+    public mutating func apply(crop: CGRect?) {
+        apply(items, base: base, crop: crop)
     }
 
     @discardableResult

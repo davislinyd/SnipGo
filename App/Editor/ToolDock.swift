@@ -12,11 +12,15 @@ struct ToolDock: View {
     private static let boxHeight: CGFloat = 17 * pixelUnit
 
     let model: EditorModel
+    let onSelectTool: (AnnotationTool) -> Void
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onFinishText: () -> Void
     /// 輸入中改文字色；回傳 true 代表只改了反白的字。
     let onTextColor: (AnnotationColor) -> Bool
+    let onToggleCrop: () -> Void
+    let onConfirmCrop: () -> Void
+    let onCancelCrop: () -> Void
     let onToggleLayers: () -> Void
     let onPaste: () -> Void
     let onSwapBase: () -> Void
@@ -32,11 +36,13 @@ struct ToolDock: View {
         .fixedSize()
     }
 
-    /// 依目前工具或選取中的標註顯示可調整的項目。
+    /// 依目前工具、裁剪模式或選取中的標註顯示可調整的項目。
     private var optionBar: some View {
         HStack(spacing: 5 * pixelUnit) {
             if !model.status.isEmpty {
                 PixelText(string: model.status, color: Color(hex: 0xffdc66))
+            } else if model.isCropping {
+                cropOptions
             } else if model.isSelectionLocked {
                 // 鎖定的標註不能改樣式。
                 PixelText(string: String(localized: "已鎖定"), color: Color(hex: 0x808aa2))
@@ -47,6 +53,58 @@ struct ToolDock: View {
         .padding(.horizontal, 6 * pixelUnit)
         .frame(height: 17 * pixelUnit)
         .background { PixelWindow() }
+    }
+
+    @ViewBuilder
+    private var cropOptions: some View {
+        let rect = model.activeCropRect
+        let sizeText = "\(Int(rect.width)) × \(Int(rect.height))"
+        let isFull = CropGeometry.normalized(rect, in: model.canvas.size) == nil
+        HStack(spacing: pixelUnit) {
+            ForEach(AspectRatio.allCases, id: \.self) { ratio in
+                let isSelected = model.cropAspectRatio == ratio
+                Button { model.setCropAspectRatio(ratio) } label: {
+                    PixelText(string: ratio.title, color: Color(hex: isSelected ? 0xffdc66 : 0xfdf6e3))
+                        .padding(.horizontal, 3 * pixelUnit)
+                        .frame(height: 11 * pixelUnit)
+                        .background { if isSelected { PixelFrame() } }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(ratio.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        HStack(spacing: 0) {
+            PixelText(string: sizeText, color: Color(hex: 0xffdc66))
+        }
+        .accessibilityElement()
+        .accessibilityLabel("裁剪尺寸")
+        .accessibilityValue(sizeText)
+        HStack(spacing: 2 * pixelUnit) {
+            cropAction("重設", help: "還原完整範圍") { model.resetCropDraft() }
+                .disabled(isFull)
+                .opacity(isFull ? 0.4 : 1)
+            cropAction("取消", help: "Esc", action: onCancelCrop)
+            cropAction("套用", help: "Return", isProminent: true, action: onConfirmCrop)
+        }
+    }
+
+    private func cropAction(
+        _ title: String.LocalizationValue, help: String.LocalizationValue,
+        isProminent: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        let label = String(localized: title)
+        return Button(action: action) {
+            PixelText(string: label, color: Color(hex: isProminent ? 0xffdc66 : 0xfdf6e3))
+                .padding(.horizontal, 3 * pixelUnit)
+                .frame(height: 11 * pixelUnit)
+                .background { PixelFrame() }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: help))
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -186,10 +244,13 @@ struct ToolDock: View {
         HStack(alignment: .bottom, spacing: 3 * pixelUnit) {
             pens
             HStack(spacing: pixelUnit) {
+                action("裁剪", Self.cropIcon, "⌥C", isProminent: model.isCropping, onToggleCrop)
+                    .accessibilityAddTraits(model.isCropping ? .isSelected : [])
                 action("圖層", Self.layersIcon, isProminent: model.showsLayers, onToggleLayers)
                     .accessibilityAddTraits(model.showsLayers ? .isSelected : [])
                 action("貼上暫存截圖", Self.pasteIcon, "⌘V", onPaste).disabled(model.stash == nil)
-                action("復原", Self.undoIcon, "⌘Z", isCapRaised: true, onUndo).disabled(!model.history.canUndo)
+                action("復原", Self.undoIcon, "⌘Z", isCapRaised: true, onUndo)
+                    .disabled(!model.history.canUndo && !model.hasUnsavedCropDraft)
                 action("重做", Self.undoIcon.map { String($0.reversed()) }, "⌘⇧Z", onRedo)
                     .disabled(!model.history.canRedo)
                 action("放棄", Self.closeIcon, "⌘W", isCapRaised: true, onDiscard)
@@ -232,7 +293,7 @@ struct ToolDock: View {
     }
 
     private func label(_ tool: AnnotationTool) -> some View {
-        let isSelected = model.tool == tool
+        let isSelected = !model.isCropping && model.tool == tool
         return HStack(spacing: pixelUnit) {
             if isSelected { PixelSprite(rows: Self.cursor, unit: 2) }
             PixelText(string: tool.title, color: Color(hex: isSelected ? 0xffdc66 : 0xfdf6e3))
@@ -241,11 +302,10 @@ struct ToolDock: View {
     }
 
     private func pen(_ tool: AnnotationTool) -> some View {
-        let isSelected = model.tool == tool
+        let isSelected = !model.isCropping && model.tool == tool
         let accent = accent(of: tool)
         return Button {
-            onFinishText()
-            model.tool = tool
+            onSelectTool(tool)
         } label: {
             PenView(tool: tool, accent: isSelected ? accent : nil)
                 .brightness(isSelected ? 0 : -0.08)
@@ -338,6 +398,15 @@ struct ToolDock: View {
         ".........",
     ]
     private static let cursor = ["w...", "ww..", "www.", "wwww", "www.", "ww..", "w..."]
+    private static let cropIcon = [
+        ".w.....",
+        "wwwwww.",
+        ".w...w.",
+        ".w...w.",
+        ".w...w.",
+        ".wwwwww",
+        ".....w.",
+    ]
     private static let layersIcon = [
         "wwwww..",
         "w...w..",

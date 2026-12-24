@@ -5,6 +5,8 @@ import SnipGoCore
 final class CanvasView: NSView, NSTextFieldDelegate {
     /// 命中與握把的容許距離（point）。
     private static let reach: CGFloat = 7
+    /// 裁剪握把的命中半徑（point）。
+    static let cropReach: CGFloat = 10
     /// 移動握把在線條上方的距離（point）。
     private static let gripOffset: CGFloat = 22
     /// 移動時對齊其他標註與畫布的距離（point）。
@@ -19,9 +21,16 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case handle(Annotation, index: Int, handle: Int)
         /// 拖線身：第一次移動時才插入節點。
         case bend(Annotation, index: Int)
+        /// 裁剪：拖曳角點或邊線。
+        case cropHandle(CGRect, CropHandle)
+        /// 裁剪：平移裁剪框。
+        case cropMove(CGRect)
+        /// 裁剪：框外重新拖拉新框。
+        case cropCreate
         case none
     }
 
+    var onConfirmCrop: () -> Void = {}
     private let model: EditorModel
     private var drag = Drag.none
     private var dragStart = CGPoint.zero
@@ -38,6 +47,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var memberHit: Int?
     /// 移動中對上的對齊線（像素），只畫在畫面上。
     private var guides: [AlignmentGuide] = []
+    private var trackingArea: NSTrackingArea?
 
     init(model: EditorModel) {
         self.model = model
@@ -71,14 +81,26 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         styleTextField()
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
     /// 底圖可能在編輯中交換。
     private var image: CGImage { model.canvas.image }
     private var unit: CGFloat { model.canvas.unit }
     private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
+    /// 目前畫布顯示的底圖像素區域：裁剪模式顯示完整底圖，一般模式只顯示裁剪範圍。
+    private var canvasRect: CGRect { model.visibleCanvasRect }
     /// 顯示大小由舞台決定（含縮放），這裡只維持比例。
-    private var imageRect: CGRect { Geometry.fitRect(imageSize, in: bounds, maxScale: .infinity) }
+    private var imageRect: CGRect { Geometry.fitRect(canvasRect.size, in: bounds, maxScale: .infinity) }
     /// 每個 view point 等於幾個影像像素。
-    private var pixelsPerPoint: CGFloat { imageSize.width / imageRect.width }
+    private var pixelsPerPoint: CGFloat { canvasRect.width / imageRect.width }
 
     override func accessibilityFrame() -> NSRect {
         window?.convertToScreen(convert(imageRect, to: nil)) ?? .zero
@@ -89,22 +111,145 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let rect = imageRect
+        let visible = canvasRect
         let full = CGRect(origin: .zero, size: imageSize)
         context.saveGState()
         context.translateBy(x: rect.minX, y: rect.minY)
-        context.scaleBy(x: rect.width / full.width, y: rect.height / full.height)
-        context.clip(to: full)
+        context.scaleBy(x: rect.width / visible.width, y: rect.height / visible.height)
+        context.translateBy(x: -visible.minX, y: -visible.minY)
+        context.clip(to: visible)
         context.interpolationQuality = .high
         Renderer.drawImage(image, in: full, context: context)
         var shown = model.items
         if let editingIndex, shown.indices.contains(editingIndex) { shown.remove(at: editingIndex) }
         Renderer.draw(shown, over: image, unit: unit, in: context)
         context.restoreGState()
+        if model.isCropping {
+            drawCropOverlay(model.activeCropRect, in: context)
+            return
+        }
         if editingIndex == nil, let selected = model.selected {
             drawSelection(selected, isLocked: model.isSelectionLocked, in: context)
         }
         if let box = model.selectedGroup.map({ groupBox($0) }), !box.isNull { drawOutline(viewRect(box), in: context) }
         drawGuides(in: context)
+    }
+
+    /// 裁剪遮罩、三分線格線、外框、八方向握把與拖曳尺寸膠囊。
+    private func drawCropOverlay(_ crop: CGRect, in context: CGContext) {
+        let box = viewRect(crop)
+        context.saveGState()
+        defer { context.restoreGState() }
+
+        // 範圍外壓暗（限制在影像區域內）。
+        let scrim = CGMutablePath()
+        scrim.addRect(imageRect)
+        scrim.addRect(box)
+        context.addPath(scrim)
+        context.setFillColor(gray: 0, alpha: 0.55)
+        context.fillPath(using: .evenOdd)
+
+        // 三分線輔助格。
+        if box.width >= 30, box.height >= 30 {
+            let grid = CGMutablePath()
+            for step in 1...2 {
+                let x = box.minX + box.width * CGFloat(step) / 3
+                let y = box.minY + box.height * CGFloat(step) / 3
+                grid.move(to: CGPoint(x: x, y: box.minY))
+                grid.addLine(to: CGPoint(x: x, y: box.maxY))
+                grid.move(to: CGPoint(x: box.minX, y: y))
+                grid.addLine(to: CGPoint(x: box.maxX, y: y))
+            }
+            context.setLineWidth(1)
+            context.addPath(grid)
+            context.setStrokeColor(gray: 0, alpha: 0.28)
+            context.strokePath()
+            context.addPath(grid)
+            context.setStrokeColor(gray: 1, alpha: 0.45)
+            context.strokePath()
+        }
+
+        // 外框（深淺背景皆清晰）。
+        context.setLineWidth(2)
+        context.setStrokeColor(gray: 0, alpha: 0.65)
+        context.stroke(box)
+        context.setLineWidth(1)
+        context.setStrokeColor(gray: 1, alpha: 0.95)
+        context.stroke(box)
+
+        // 四角 L 形括號與四邊條狀握把（內縮 1.5pt 讓貼齊畫布邊界時也能完整顯示不被裁切）。
+        let handleBox = box.width >= 8 && box.height >= 8 ? box.insetBy(dx: 1.5, dy: 1.5) : box
+        let arm = min(14, handleBox.width / 3, handleBox.height / 3)
+        let handles = CGMutablePath()
+        let corners: [(CGPoint, CGFloat, CGFloat)] = [
+            (CGPoint(x: handleBox.minX, y: handleBox.minY), 1, 1),
+            (CGPoint(x: handleBox.maxX, y: handleBox.minY), -1, 1),
+            (CGPoint(x: handleBox.maxX, y: handleBox.maxY), -1, -1),
+            (CGPoint(x: handleBox.minX, y: handleBox.maxY), 1, -1),
+        ]
+        for (corner, dx, dy) in corners {
+            handles.move(to: CGPoint(x: corner.x + dx * arm, y: corner.y))
+            handles.addLine(to: corner)
+            handles.addLine(to: CGPoint(x: corner.x, y: corner.y + dy * arm))
+        }
+        let bar: CGFloat = 16
+        if handleBox.width >= 36 {
+            handles.move(to: CGPoint(x: handleBox.midX - bar / 2, y: handleBox.minY))
+            handles.addLine(to: CGPoint(x: handleBox.midX + bar / 2, y: handleBox.minY))
+            handles.move(to: CGPoint(x: handleBox.midX - bar / 2, y: handleBox.maxY))
+            handles.addLine(to: CGPoint(x: handleBox.midX + bar / 2, y: handleBox.maxY))
+        }
+        if handleBox.height >= 36 {
+            handles.move(to: CGPoint(x: handleBox.minX, y: handleBox.midY - bar / 2))
+            handles.addLine(to: CGPoint(x: handleBox.minX, y: handleBox.midY + bar / 2))
+            handles.move(to: CGPoint(x: handleBox.maxX, y: handleBox.midY - bar / 2))
+            handles.addLine(to: CGPoint(x: handleBox.maxX, y: handleBox.midY + bar / 2))
+        }
+        context.setLineCap(.square)
+        context.setLineJoin(.miter)
+        context.addPath(handles)
+        context.setLineWidth(5)
+        context.setStrokeColor(gray: 0, alpha: 0.7)
+        context.strokePath()
+        context.addPath(handles)
+        context.setLineWidth(3)
+        context.setStrokeColor(gray: 1, alpha: 1)
+        context.strokePath()
+
+        // 拖曳時在框旁顯示即時像素尺寸。
+        if isDragging, isCropDrag {
+            drawCropBadge("\(Int(crop.width)) × \(Int(crop.height))", near: box, in: context)
+        }
+    }
+
+    private func drawCropBadge(_ text: String, near box: CGRect, in context: CGContext) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let textSize = attributed.size()
+        let padX: CGFloat = 7, padY: CGFloat = 3
+        let pillSize = CGSize(width: textSize.width.rounded(.up) + padX * 2, height: textSize.height.rounded(.up) + padY * 2)
+        let margin: CGFloat = 6
+        let preferredY = box.minY - pillSize.height - margin >= imageRect.minY
+            ? box.minY - pillSize.height - margin
+            : box.minY + margin
+        let pill = Geometry.clamped(
+            CGRect(origin: CGPoint(x: box.minX + margin, y: preferredY), size: pillSize),
+            in: imageRect.insetBy(dx: 4, dy: 4))
+        let path = CGPath(roundedRect: pill, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        context.setFillColor(gray: 0.08, alpha: 0.82)
+        context.addPath(path)
+        context.fillPath()
+        attributed.draw(at: CGPoint(x: pill.minX + padX, y: pill.minY + padY))
+    }
+
+    private var isCropDrag: Bool {
+        switch drag {
+        case .cropHandle, .cropMove, .cropCreate: true
+        default: false
+        }
     }
 
     /// 對齊線：與選取外框相同的深底白色虛線，限制在影像內。
@@ -185,7 +330,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     private func viewPoint(_ point: CGPoint) -> CGPoint {
         CGPoint(
-            x: imageRect.minX + point.x / pixelsPerPoint, y: imageRect.minY + point.y / pixelsPerPoint)
+            x: imageRect.minX + (point.x - canvasRect.minX) / pixelsPerPoint,
+            y: imageRect.minY + (point.y - canvasRect.minY) / pixelsPerPoint)
     }
 
     private func viewRect(_ rect: CGRect) -> CGRect {
@@ -195,7 +341,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func imagePoint(_ point: CGPoint) -> CGPoint {
-        Geometry.imagePoint(point, in: imageRect, imageSize: imageSize)
+        let local = Geometry.imagePoint(point, in: imageRect, imageSize: canvasRect.size)
+        return CGPoint(x: canvasRect.minX + local.x, y: canvasRect.minY + local.y)
     }
 
     /// 貼上暫存截圖，置於畫面上看得到的範圍中央。
@@ -208,6 +355,16 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - 滑鼠
 
+    override func mouseMoved(with event: NSEvent) {
+        guard model.isCropping else { return super.mouseMoved(with: event) }
+        updateCropCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if model.isCropping, !isDragging { NSCursor.arrow.set() }
+        super.mouseExited(with: event)
+    }
+
     override func mouseDown(with event: NSEvent) {
         finishTextEditing()
         window?.makeFirstResponder(self)
@@ -217,6 +374,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         drag = .none
         shiftHit = nil
         memberHit = nil
+
+        if model.isCropping {
+            beginCropMouseDown(at: point, clickCount: event.clickCount)
+            return
+        }
 
         if event.clickCount == 2, handleDoubleClick(at: point) { return }
         if event.modifierFlags.contains(.command), beginMove(at: point) { return }
@@ -298,6 +460,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let wasCrop = isCropDrag
         defer {
             drag = .none
             isDragging = false
@@ -305,8 +468,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             shiftHit = nil
             memberHit = nil
             guides = []
+            if wasCrop { updateCropCursor(at: convert(event.locationInWindow, from: nil)) }
         }
         let point = convert(event.locationInWindow, from: nil)
+        if wasCrop {
+            if isDragging { update(to: point, modifiers: event.modifierFlags) }
+            needsDisplay = true
+            return
+        }
         if isDragging {
             let isConstrained = event.modifierFlags.contains(.shift)
             update(to: point, modifiers: event.modifierFlags)
@@ -330,6 +499,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard !model.isCropping else { return }
         finishTextEditing()
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
@@ -339,8 +509,79 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         _ = beginMove(at: point)
     }
 
-    override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
-    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+    override func rightMouseDragged(with event: NSEvent) {
+        guard !model.isCropping else { return }
+        mouseDragged(with: event)
+    }
+    override func rightMouseUp(with event: NSEvent) {
+        guard !model.isCropping else { return }
+        mouseUp(with: event)
+    }
+
+    private func beginCropMouseDown(at point: CGPoint, clickCount: Int) {
+        let crop = model.activeCropRect
+        let box = viewRect(crop)
+        if let handle = cropHandle(at: point, for: box) {
+            drag = .cropHandle(crop, handle)
+            cursor(for: handle).set()
+            return
+        }
+        if box.contains(point) {
+            if clickCount == 2 {
+                onConfirmCrop()
+                return
+            }
+            drag = .cropMove(crop)
+            NSCursor.closedHand.set()
+            return
+        }
+        guard imageRect.contains(point) else { return }
+        drag = .cropCreate
+        NSCursor.crosshair.set()
+    }
+
+    private func cropHandle(at point: CGPoint, for box: CGRect) -> CropHandle? {
+        let r = Self.cropReach
+        let corners: [(CropHandle, CGPoint)] = [
+            (.topLeft, CGPoint(x: box.minX, y: box.minY)),
+            (.topRight, CGPoint(x: box.maxX, y: box.minY)),
+            (.bottomRight, CGPoint(x: box.maxX, y: box.maxY)),
+            (.bottomLeft, CGPoint(x: box.minX, y: box.maxY)),
+        ]
+        if let match = corners.first(where: { near(point, $0.1, r) }) { return match.0 }
+        if abs(point.y - box.minY) <= r, point.x >= box.minX, point.x <= box.maxX { return .top }
+        if abs(point.y - box.maxY) <= r, point.x >= box.minX, point.x <= box.maxX { return .bottom }
+        if abs(point.x - box.minX) <= r, point.y >= box.minY, point.y <= box.maxY { return .left }
+        if abs(point.x - box.maxX) <= r, point.y >= box.minY, point.y <= box.maxY { return .right }
+        return nil
+    }
+
+    private func cursor(for handle: CropHandle) -> NSCursor {
+        switch handle {
+        case .topLeft: .frameResize(position: .topLeft, directions: .all)
+        case .topRight: .frameResize(position: .topRight, directions: .all)
+        case .bottomRight: .frameResize(position: .bottomRight, directions: .all)
+        case .bottomLeft: .frameResize(position: .bottomLeft, directions: .all)
+        case .top: .frameResize(position: .top, directions: .all)
+        case .bottom: .frameResize(position: .bottom, directions: .all)
+        case .left: .frameResize(position: .left, directions: .all)
+        case .right: .frameResize(position: .right, directions: .all)
+        }
+    }
+
+    private func updateCropCursor(at point: CGPoint) {
+        guard model.isCropping else { return NSCursor.arrow.set() }
+        let box = viewRect(model.activeCropRect)
+        if let handle = cropHandle(at: point, for: box) {
+            cursor(for: handle).set()
+        } else if box.contains(point) {
+            NSCursor.openHand.set()
+        } else if imageRect.contains(point) {
+            NSCursor.crosshair.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
 
     /// 右鍵或 ⌘＋左鍵按住任何標註直接移動：線身左鍵拖是掰彎，觸控板則不好按右鍵拖。
     private func beginMove(at point: CGPoint) -> Bool {
@@ -418,6 +659,19 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 end = Geometry.snapped(target, around: nodes[handle > 0 ? handle - 1 : 1])
             }
             items[index].annotation = original.movingHandle(handle, to: end, unit: unit)
+        case .cropHandle(let initial, let handle):
+            let ratio: CGFloat? = model.cropAspectRatio.value
+                ?? (constrained && initial.height > 0 ? initial.width / initial.height : nil)
+            model.cropDraft = CropGeometry.resized(
+                initial, handle: handle, to: target, ratio: ratio, within: model.fullCanvasRect)
+            return
+        case .cropMove(let initial):
+            model.cropDraft = CropGeometry.moved(initial, by: offset, within: model.fullCanvasRect)
+            return
+        case .cropCreate:
+            let ratio: CGFloat? = model.cropAspectRatio.value ?? (constrained ? 1 : nil)
+            model.cropDraft = CropGeometry.created(from: start, to: target, ratio: ratio, within: model.fullCanvasRect)
+            return
         case .bend, .none:
             return
         }
@@ -430,7 +684,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     ) -> CGVector {
         guard !box.isNull else { return offset }
         let targets = others.filter { !items[$0].isHidden }.map { items[$0].annotation.bounds(unit: unit) }
-            + [CGRect(origin: .zero, size: imageSize)]
+            + [canvasRect]
         let result = Geometry.alignment(
             of: box.offsetBy(dx: offset.dx, dy: offset.dy), to: targets, threshold: Self.alignReach * pixelsPerPoint)
         guides = result.guides

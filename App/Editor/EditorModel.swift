@@ -86,7 +86,9 @@ final class EditorModel {
         didSet {
             status = ""
             onChange()
-            if history.base != oldValue.base { onBaseChange() }
+            if history.base != oldValue.base || (!isCropping && history.crop != oldValue.crop) {
+                onCanvasBoundsChange()
+            }
         }
     }
     /// 拖曳中尚未成為一個復原步驟的內容。
@@ -96,6 +98,31 @@ final class EditorModel {
     var showsLayers = false
     /// 按住 ⌥ 時在筆盒顯示快捷鍵。
     var showsShortcuts = false
+    /// 是否處於裁剪模式。
+    var isCropping = false {
+        didSet {
+            guard isCropping != oldValue else { return }
+            if isCropping {
+                selection = nil
+                selectedGroup = nil
+                cropDraft = history.crop ?? fullCanvasRect
+                cropAspectRatio = .free
+            } else {
+                cropDraft = nil
+            }
+            onCanvasBoundsChange()
+            onChange()
+        }
+    }
+    /// 裁剪模式中正在調整的範圍（底圖像素座標，原點左上）。
+    var cropDraft: CGRect? {
+        didSet {
+            status = ""
+            onChange()
+        }
+    }
+    /// 裁剪模式目前的比例預設。
+    var cropAspectRatio = AspectRatio.free
 
     /// 可貼上的暫存截圖。
     let stash: Backdrop?
@@ -104,15 +131,15 @@ final class EditorModel {
 
     /// 畫布重繪。
     @ObservationIgnored var onChange: () -> Void = {}
-    /// 底圖換了，版面要重排。
-    @ObservationIgnored var onBaseChange: () -> Void = {}
+    /// 底圖、裁剪範圍或裁剪模式改變，版面要重排。
+    @ObservationIgnored var onCanvasBoundsChange: () -> Void = {}
 
     init(
-        original: Backdrop, base: Backdrop? = nil, layers: [AnnotationLayer], stash: Backdrop? = nil,
-        settings: ToolSettings = [:]
+        original: Backdrop, base: Backdrop? = nil, crop: CGRect? = nil, layers: [AnnotationLayer],
+        stash: Backdrop? = nil, settings: ToolSettings = [:]
     ) {
         self.original = original
-        history = AnnotationHistory(items: layers, base: base)
+        history = AnnotationHistory(items: layers, base: base, crop: crop)
         self.stash = stash
         self.settings = settings
     }
@@ -120,6 +147,19 @@ final class EditorModel {
     var items: [AnnotationLayer] { draft ?? history.items }
     /// 目前的底圖。
     var canvas: Backdrop { history.base ?? original }
+    /// 完整底圖範圍（像素）。
+    var fullCanvasRect: CGRect { CGRect(origin: .zero, size: canvas.size) }
+    /// 已套用的裁剪範圍；nil 代表完整底圖。
+    var crop: CGRect? { history.crop }
+    /// 目前畫布可視的底圖像素區域：裁剪模式顯示完整底圖，一般模式只顯示裁剪範圍。
+    var visibleCanvasRect: CGRect { isCropping ? fullCanvasRect : (history.crop ?? fullCanvasRect) }
+    /// 裁剪模式中目前顯示的裁剪框。
+    var activeCropRect: CGRect { cropDraft ?? history.crop ?? fullCanvasRect }
+    /// 裁剪模式中有尚未套用的範圍變更。
+    var hasUnsavedCropDraft: Bool {
+        guard isCropping, let cropDraft else { return false }
+        return CropGeometry.normalized(cropDraft, in: canvas.size) != history.crop
+    }
 
     var selected: Annotation? {
         selection.flatMap { items.indices.contains($0) ? items[$0].annotation : nil }
@@ -174,31 +214,69 @@ final class EditorModel {
         history.apply(layers)
     }
 
-    /// 貼上暫存截圖，中心在 `center`（底圖像素）。
+    /// 貼上暫存截圖，中心在 `center`（底圖像素），維持在目前可視範圍內。
     func paste(at center: CGPoint) {
         guard let stash else { return }
-        let rect = Geometry.pasteRect(stash.size, unit: stash.unit, onto: canvas.size, unit: canvas.unit, center: center)
-        add(.image(stash, in: rect))
+        let area = visibleCanvasRect
+        let localCenter = CGPoint(x: center.x - area.minX, y: center.y - area.minY)
+        let localRect = Geometry.pasteRect(
+            stash.size, unit: stash.unit, onto: area.size, unit: canvas.unit, center: localCenter)
+        add(.image(stash, in: localRect.offsetBy(dx: area.minX, dy: area.minY)))
     }
 
-    /// 選取中的貼圖變成底圖；原本的底圖連同其他圖層合成一張，成為新的子畫面，位置依原子畫面的相對位置。
+    /// 選取中的貼圖變成底圖；原本的底圖連同其他圖層（與裁剪範圍）合成一張，成為新的子畫面，位置依原子畫面的相對位置。
     func swapBase() {
         guard let selection, case .image(let picture, let rect) = selected else { return }
         let old = canvas
+        let oldCrop = history.crop
+        let oldArea = oldCrop ?? CGRect(origin: .zero, size: old.size)
         var others = items
         others.remove(at: selection)
-        guard let flattened = others.isEmpty ? old.image : Renderer.annotated(old.image, others, unit: old.unit)
+        guard let flattened = others.isEmpty && oldCrop == nil
+            ? old.image
+            : Renderer.annotated(old.image, others, unit: old.unit, crop: oldCrop)
         else { return }
         let center = CGPoint(
-            x: rect.midX / old.size.width * picture.size.width, y: rect.midY / old.size.height * picture.size.height)
+            x: (rect.midX - oldArea.minX) / oldArea.width * picture.size.width,
+            y: (rect.midY - oldArea.minY) / oldArea.height * picture.size.height)
         let inset = Backdrop(image: flattened, unit: old.unit)
         var layers: [AnnotationLayer] = []
         layers.insert(.image(
             inset, in: Geometry.pasteRect(inset.size, unit: inset.unit, onto: picture.size, unit: picture.unit, center: center)))
         self.selection = nil
         draft = nil
-        history.apply(layers, base: picture)
+        history.apply(layers, base: picture, crop: nil)
         self.selection = 0
+    }
+
+    // MARK: - 裁剪
+
+    func beginCrop() {
+        isCropping = true
+    }
+
+    func setCropAspectRatio(_ ratio: AspectRatio) {
+        cropAspectRatio = ratio
+        if let value = ratio.value {
+            cropDraft = CropGeometry.fitted(activeCropRect, ratio: value, within: fullCanvasRect)
+        }
+    }
+
+    func resetCropDraft() {
+        cropAspectRatio = .free
+        cropDraft = fullCanvasRect
+    }
+
+    /// 套用目前裁剪草案並結束裁剪模式；有實際變更才加入復原步驟。
+    func applyCrop() {
+        guard isCropping else { return }
+        let normalized = cropDraft.flatMap { CropGeometry.normalized($0, in: canvas.size) }
+        history.apply(crop: normalized)
+        isCropping = false
+    }
+
+    func cancelCrop() {
+        isCropping = false
     }
 
     func removeSelected() {
@@ -307,6 +385,15 @@ final class EditorModel {
     }
 
     func undo() {
+        if isCropping {
+            if hasUnsavedCropDraft {
+                cropDraft = history.crop ?? fullCanvasRect
+                cropAspectRatio = .free
+                return
+            }
+            guard history.canUndo else { return }
+            isCropping = false
+        }
         draft = nil
         selection = nil
         selectedGroup = nil
@@ -314,6 +401,8 @@ final class EditorModel {
     }
 
     func redo() {
+        guard history.canRedo else { return }
+        if isCropping { isCropping = false }
         draft = nil
         selection = nil
         selectedGroup = nil

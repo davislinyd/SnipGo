@@ -284,6 +284,13 @@ func press(_ title: String) -> Bool {
     return true
 }
 
+func elementValue(_ description: String) -> String? {
+    guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == description })
+    else { return nil }
+    let values = [kAXValueDescriptionAttribute, kAXValueAttribute].compactMap { attribute(e, $0) as? String }
+    return values.first { !$0.isEmpty }
+}
+
 func elementFrame(_ description: String) -> CGRect? {
     guard let e = find(AXUIElementCreateApplication(snipPID), { attribute($0, kAXDescriptionAttribute) as? String == description }),
           let p = attribute(e, kAXPositionAttribute), let s = attribute(e, kAXSizeAttribute) else { return nil }
@@ -590,7 +597,7 @@ func testDialOutputs() {
         check("面板出現", false); return
     }
     check("面板固定在右下角", isAtBottomRight(rect), "\(rect)")
-    let titles = ["100%", "75%", "50%", "PNG", "JPG", "存檔", "標註", "OCR", "關閉"]
+    let titles = ["100%", "75%", "50%", "PNG", "JPG", "存檔", "裁剪", "標註", "OCR", "關閉"]
     let missing = titles.filter { button($0) == nil }
     check("面板按鈕齊全", missing.isEmpty && button("焦點測試") == nil, "缺少 \(missing)")
     check("面板顯示格式與尺寸", hasText("已複製 PNG 400 × 240"))
@@ -602,8 +609,8 @@ func testDialOutputs() {
             return size.height
         }
     }
-    let segments = heights(["100%", "75%", "50%", "PNG", "JPG"]), actions = heights(["存檔", "標註", "OCR"])
-    check("按鈕文字未換行（同組等高）", segments.count == 5 && Set(segments).count == 1 && actions.count == 3 && Set(actions).count == 1,
+    let segments = heights(["100%", "75%", "50%", "PNG", "JPG"]), actions = heights(["存檔", "裁剪", "標註", "OCR"])
+    check("按鈕文字未換行（同組等高）", segments.count == 5 && Set(segments).count == 1 && actions.count == 4 && Set(actions).count == 1,
           "\(segments) \(actions)")
     if let frame = elementFrame("截圖縮圖"), rect.contains(frame), let shown = screenshot(frame, "thumbnail.png") {
         let difference = meanDifference(shown, base.image)
@@ -1236,7 +1243,7 @@ func testAnnotate() {
     check("畫布以螢幕原尺寸顯示", abs(canvas.frame.width - 760) <= 1 && abs(canvas.frame.height - 270) <= 1, "\(canvas.frame)")
     check("畫布左右置中", abs(canvas.frame.midX - W / 2) <= 1, "\(canvas.frame)")
     let names = ["選取", "箭頭", "直線", "框線", "螢光筆", "聚光燈", "編號章", "文字", "表情", "馬賽克", "紅色", "黃色", "綠色", "藍色",
-                 "實線", "虛線", "點線", "圖層", "復原", "重做", "放棄", "複製"]
+                 "實線", "虛線", "點線", "裁剪", "圖層", "復原", "重做", "放棄", "複製"]
     let places = names.compactMap { button($0).flatMap(center) }
     check("筆盒按鈕齊全且不蓋住畫布", places.count == names.count && places.allSatisfy { !canvas.frame.contains($0) }, "\(places.count)")
 
@@ -2174,6 +2181,91 @@ func testPictureInPicture() {
     check("原底圖成為子畫面", isPaper(pixel(flipped.image, 106, 91)) && matches(pixel(flipped.image, 5, 5), red)
           && matches(pixel(flipped.image, 106, 140), red),
           "\(pixel(flipped.image, 106, 91)) \(pixel(flipped.image, 106, 140))")
+    onMain { textWindow.orderOut(nil) }
+}
+
+/// 裁剪：Speed Dial ⌥C 快速裁剪（比例＋直接複製）、50% 縮放、非破壞性重設、標註內裁剪＋復原重做、裁剪後 OCR。
+func testCrop() {
+    requireFront()
+    show([("TOPLEFT", CGPoint(x: 40, y: 40)), ("BOTTOMRIGHT", CGPoint(x: 500, y: 180))], size: 22)
+    guard let base = captureRegion(textStart, textEnd), dialRect != nil else { check("裁剪：截圖", false); return }
+    let fullW = base.image.width, fullH = base.image.height
+
+    // 1. Speed Dial 按 ⌥C 進入快速裁剪 → 選 1:1 → Return 直接複製並回 Speed Dial。
+    key(8, .maskAlternate)
+    let opened = waitFor(3000) { editorRect != nil && frontmostIsSnip() && button("1:1") != nil } != nil
+    check("Speed Dial ⌥C 進入裁剪模式", opened && dialRect == nil)
+    if opened {
+        pause(400)
+        tap("1:1")
+        let cropSize = elementValue("裁剪尺寸")
+        check("1:1 比例更新裁剪尺寸", cropSize == "\(fullH) × \(fullH)", cropSize ?? "nil")
+        if let frame = canvasFrame(), frontmostIsSnip() { screenshot(stageArea(frame), "crop-mode.png") }
+        let count = changeCount()
+        shortcut(36) // Return：快速裁剪直接複製關閉
+        let out = clipboard(after: count)
+        let back = waitFor(2000) { editorRect == nil && dialRect != nil && frontmostIsMe() } != nil
+        check("快速裁剪 Return 直接複製並回到 Speed Dial",
+              back && out?.image.width == fullH && out?.image.height == fullH,
+              out.map { "\($0.image.width)x\($0.image.height)" } ?? "nil")
+
+        // 2. 裁剪後 50% 縮放依裁剪尺寸計算。
+        let halfCount = changeCount()
+        if press("50%"), let half = clipboard(after: halfCount) {
+            check("裁剪後 50% 縮放尺寸正確",
+                  half.image.width == Int((Double(fullH) * 0.5).rounded()) && half.image.height == Int((Double(fullH) * 0.5).rounded()),
+                  "\(half.image.width)x\(half.image.height)")
+        } else { check("裁剪後 50% 縮放", false) }
+        let resetScaleCount = changeCount()
+        if press("100%") { _ = clipboard(after: resetScaleCount) }
+
+        // 3. 再次 ⌥C 進入裁剪 → 按「重設」非破壞性還原為完整尺寸。
+        key(8, .maskAlternate)
+        if waitFor(3000, { editorRect != nil && frontmostIsSnip() && button("重設") != nil }) != nil {
+            pause(400)
+            tap("重設")
+            let restoredSize = elementValue("裁剪尺寸")
+            check("重設還原完整尺寸", restoredSize == "\(fullW) × \(fullH)", restoredSize ?? "nil")
+            let restoreCount = changeCount()
+            shortcut(36)
+            let restored = clipboard(after: restoreCount)
+            _ = waitFor(2000) { editorRect == nil && dialRect != nil }
+            check("還原後輸出恢復原始尺寸", restored?.image.width == fullW && restored?.image.height == fullH,
+                  restored.map { "\($0.image.width)x\($0.image.height)" } ?? "nil")
+        } else { check("再次開啟裁剪模式", false) }
+
+        // 4. 標註中裁剪：畫紅框 → ⌥C 框選左上區 → Return 留在標註 → ⌘Z/⌘⇧Z → Return 輸出 → OCR 只讀裁剪區。
+        if let canvas = openEditor(CGSize(width: fullW, height: fullH)) {
+            let cropW = 320 * S, cropH = 170 * S
+            tap("框線"); tap("紅色"); canvas.stroke((20 * S, 100 * S), (200 * S, 160 * S))
+            shortcut(8, .maskAlternate) // ⌥C 進入裁剪
+            check("標註中 ⌥C 進入裁剪模式", button("套用") != nil)
+            // 拖右下角往內裁至 (0, 0)–(320*S, 170*S)（包含左上 TOPLEFT 與紅框，不含右下 BOTTOMRIGHT）。
+            canvas.stroke((CGFloat(fullW), CGFloat(fullH)), (cropW, cropH))
+            shortcut(36) // Return 套用裁剪並留在標註
+            check("標註內套用裁剪後留在編輯器", editorRect != nil && button("套用") == nil)
+            let croppedFrame = canvasFrame() ?? .zero
+            shortcut(6, .maskCommand) // ⌘Z 復原裁剪
+            let undoneFrame = canvasFrame() ?? .zero
+            check("⌘Z 復原裁剪恢復畫布大小", undoneFrame.width > croppedFrame.width + 50, "\(undoneFrame) vs \(croppedFrame)")
+            shortcut(6, [.maskCommand, .maskShift]) // ⌘⇧Z 重做裁剪
+            let redoneFrame = canvasFrame() ?? .zero
+            check("⌘⇧Z 重做裁剪", abs(redoneFrame.width - croppedFrame.width) <= 2, "\(redoneFrame) vs \(croppedFrame)")
+            if let final = commitEditor() {
+                check("標註＋裁剪輸出尺寸與紅框正確",
+                      abs(final.image.width - Int(cropW)) <= Int(4 * S)
+                          && abs(final.image.height - Int(cropH)) <= Int(4 * S)
+                          && redInk(final.image, CGRect(x: 15 * S, y: 95 * S, width: 195 * S, height: 70 * S)) > 20,
+                      "\(final.image.width)x\(final.image.height)")
+                // 裁剪後 OCR 只辨識範圍內的文字。
+                if let ocr = recognize() {
+                    check("裁剪後 OCR 只辨識裁剪範圍內文字",
+                          ocr.text.contains("TOPLEFT") && !ocr.text.contains("BOTTOMRIGHT"), ocr.text)
+                } else { check("裁剪後 OCR", false, "逾時") }
+            } else { check("標註＋裁剪輸出", false) }
+        } else { check("標註內裁剪：開啟標註", false) }
+    }
+    closeDial()
     onMain { textWindow.orderOut(nil) }
 }
 
@@ -3265,7 +3357,7 @@ func run() {
     let tests: [(String, () -> Void)] = [
         ("overlay", testOverlay), ("loupe", testLoupe), ("window", testRegionAndWindow), ("fullscreen", testFullScreenKey),
         ("ocr", testOCRAccuracy), ("ocr-behaviour", testOCRBehaviour), ("ocr-edit", testTextEditing),
-        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("option-keys", testOptionKeys), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("lock", testLock), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture),
+        ("annotate", testAnnotate), ("redaction", testRedaction), ("annotate-full", testAnnotateFullScreen), ("zoom", testZoom),("stage", testStagePlacement), ("tools", testTools), ("edit", testEditing), ("drag-move", testDragMove), ("align", testAlign), ("shift", testShiftSnap), ("option-s", testOptionSave), ("option-keys", testOptionKeys), ("multiline", testMultiline), ("text-style", testTextStyle), ("layers", testLayers), ("groups", testGroups), ("lock", testLock), ("group-move", testGroupMove), ("group-shift", testGroupShift),("pip", testPictureInPicture), ("crop", testCrop),
         ("dial", testDialOutputs), ("save", testSave), ("lifetime", testDialLifetime), ("dial-keys", testDialKeys),
         ("corners", testRoundedCorners), ("menu", testMenu), ("menubar", testMenuBar), ("shortcuts", testShortcuts), ("space", testFullScreenSpace), ("space-key", testSpaceKey),
         ("record-toggle", testRecordToggle), ("record-mp4", testRecordMP4), ("record-gif", testRecordGIF), ("record-cancel", testRecordCancel), ("record-sharp", testRecordSharpness),

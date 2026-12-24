@@ -16,7 +16,7 @@ cd "$(dirname "$0")/../.." || exit 1
 APP="$PWD/build/Build/Products/${CONFIG:-Debug}/SnipGo.app"
 OUT="$PWD/build/uitest/$(date +%Y%m%d-%H%M%S)"
 
-EDITOR_TESTS="annotate option-s option-keys redaction annotate-full zoom stage tools edit drag-move align shift multiline text-style layers groups lock group-move group-shift pip"
+EDITOR_TESTS="annotate option-s option-keys redaction annotate-full zoom stage tools edit drag-move align shift multiline text-style layers groups lock group-move group-shift pip crop"
 OVERLAY_TESTS="overlay loupe window fullscreen corners menu space space-key"
 DIAL_TESTS="dial save lifetime dial-keys ocr-behaviour"
 RECORD_TESTS="record-toggle record-mp4 record-gif record-cancel record-sharp"
@@ -37,14 +37,14 @@ tests_for() {
         App/SpeedDial/*) echo "$DIAL_TESTS $RECORD_TESTS" ;;
         App/Recording/*|*/Recording.swift) echo "$RECORD_TESTS" ;;
         App/CaptureSession.swift|App/Services/ClipboardWriter.swift|App/Services/BackgroundEncoding.swift|*/Encoder.swift|*/EditRecipe.swift)
-            echo "$DIAL_TESTS annotate pip record-mp4" ;;
+            echo "$DIAL_TESTS annotate pip crop record-mp4" ;;
         App/Overlay/*|App/Capture/ScreenCaptureService.swift|*/WindowHitTest.swift) echo "$OVERLAY_TESTS $RECORD_TESTS" ;;
         App/Editor/LayerPanel.swift) echo layers groups lock group-move group-shift ;;
-        App/Editor/ToolDock.swift|App/Editor/PenView.swift|App/Editor/PixelArt.swift|App/Fonts/*) echo tools text-style stage annotate ;;
+        App/Editor/ToolDock.swift|App/Editor/PenView.swift|App/Editor/PixelArt.swift|App/Fonts/*) echo tools text-style stage annotate crop ;;
         App/Editor/StageView.swift) echo stage zoom annotate-full ;;
-        App/Editor/*|*/Annotation.swift|*/AnnotationGeometry.swift|*/Renderer.swift) echo "$EDITOR_TESTS" ;;
+        App/Editor/*|*/Annotation.swift|*/AnnotationGeometry.swift|*/CropGeometry.swift|*/Renderer.swift) echo "$EDITOR_TESTS" ;;
         */Geometry.swift) echo "$OVERLAY_TESTS $EDITOR_TESTS lifetime" ;;
-        App/CaptureCoordinator.swift) echo "$OVERLAY_TESTS $RECORD_TESTS annotate pip ocr-edit lifetime shortcuts" ;;
+        App/CaptureCoordinator.swift) echo "$OVERLAY_TESTS $RECORD_TESTS annotate pip crop ocr-edit lifetime shortcuts" ;;
         App/Localizable.xcstrings|App/Assets.xcassets/*|App/Info.plist|App/Log.swift|Config/*|project.yml) echo overlay dial shortcuts ;;
         *) echo ALL ;;
     esac

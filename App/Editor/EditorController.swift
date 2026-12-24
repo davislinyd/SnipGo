@@ -16,6 +16,8 @@ final class EditorController {
     /// 各工具的設定記到 App 結束。
     private var settings = ToolSettings()
     private var isCommitting = false
+    /// 從 Speed Dial 直接點「裁剪」進入：確認裁剪後直接寫入剪貼簿並關閉。
+    private var isQuickCrop = false
     /// 按過一次 Esc 時的標註內容；內容沒變再按一次才放棄。
     private var escapeArmed: EditRecipe?
     /// 截圖在螢幕上的原尺寸（point），縮放 100% 的基準。
@@ -33,29 +35,42 @@ final class EditorController {
 
     var isActive: Bool { panel != nil }
 
-    /// 若已有開著的舞台，其內容放棄。`stash` 是可貼上的暫存截圖。
-    func show(_ session: CaptureSession, stash: Backdrop?, onCommit: @escaping () -> Void) {
+    /// 若已有開著的舞台，其內容放棄。`stash` 是可貼上的暫存截圖；`startCropping` 為 true 時直接以快速裁剪模式開啟。
+    func show(
+        _ session: CaptureSession, stash: Backdrop?, startCropping: Bool = false, onCommit: @escaping () -> Void
+    ) {
         close()
         guard let (screen, source) = Self.placement(of: session) else { return }
 
         let model = EditorModel(
             original: Backdrop(image: session.original, unit: session.screenScale), base: session.recipe.base,
-            layers: session.recipe.layers, stash: stash, settings: settings)
+            crop: session.recipe.crop, layers: session.recipe.layers, stash: stash, settings: settings)
+        if startCropping { model.beginCrop() }
         let canvas = CanvasView(model: model)
+        canvas.onConfirmCrop = { [weak self] in self?.confirmCrop() }
         let dock = FirstMouseHostingView(rootView: ToolDock(
             model: model,
+            onSelectTool: { [weak self] in self?.selectTool($0) },
             onUndo: { [weak self] in self?.edit { $0.undo() } },
             onRedo: { [weak self] in self?.edit { $0.redo() } },
             onFinishText: { [weak canvas] in canvas?.finishTextEditing() },
             onTextColor: { [weak canvas] in canvas?.recolorText($0) ?? false },
+            onToggleCrop: { [weak self] in self?.toggleCrop() },
+            onConfirmCrop: { [weak self] in self?.confirmCrop() },
+            onCancelCrop: { [weak self] in self?.cancelCropButton() },
             onToggleLayers: { [weak self] in self?.toggleLayers() },
-            onPaste: { [weak canvas] in canvas?.paste() },
+            onPaste: { [weak self] in self?.paste() },
             onSwapBase: { [weak self] in self?.edit { $0.swapBase() } },
             onDiscard: { [weak self] in self?.discard() },
             onCommit: { [weak self] in self?.commit() }))
 
         let stage = StageView(frame: CGRect(origin: .zero, size: screen.frame.size))
         stage.onBackgroundClick = { [weak canvas] in canvas?.finishTextEditing() }
+        stage.hitOverride = { [weak model, weak canvas] point in
+            guard let model, let canvas, model.isCropping else { return nil }
+            let reach = CanvasView.cropReach
+            return canvas.frame.insetBy(dx: -reach, dy: -reach).contains(point) ? canvas : nil
+        }
         stage.onMagnify = { [weak self, weak stage] event in
             guard let self, let stage else { return }
             zoom(to: zoomScale * (1 + event.magnification), around: stage.convert(event.locationInWindow, from: nil))
@@ -82,27 +97,41 @@ final class EditorController {
         self.session = session
         self.onCommit = onCommit
         self.screen = screen
+        isQuickCrop = startCropping
 
         // 交換過底圖時，畫布與原圖在螢幕上的位置無關。
         let isSourced = session.recipe.base == nil
         let isClear = arrange()
-        // 放得下才預設打開，避免一開始就蓋住內容。
+        // 放得下才預設打開，避免一開始就蓋住內容；裁剪模式中暫時隱藏。
         model.showsLayers = isClear
-        list.isHidden = !isClear
-        model.onBaseChange = { [weak self] in _ = self?.arrange() }
+        list.isHidden = !isClear || model.isCropping
+        model.onCanvasBoundsChange = { [weak self] in _ = self?.arrange() }
 
         AppFocus.take()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(canvas)
-        let start = isSourced ? source.map { CGRect(origin: $0, size: naturalSize) } ?? fitFrame : fitFrame
+        let start: CGRect
+        if isSourced, let origin = source {
+            if !startCropping, let crop = session.recipe.crop {
+                start = CGRect(
+                    x: origin.x + crop.minX / session.screenScale,
+                    y: origin.y + crop.minY / session.screenScale,
+                    width: naturalSize.width, height: naturalSize.height)
+            } else {
+                start = CGRect(origin: origin, size: naturalSize)
+            }
+        } else {
+            start = fitFrame
+        }
         animateEntrance(stage: stage, canvas: canvas, from: start, dock: dock, list: list)
     }
 
-    /// 依目前底圖排畫布、筆盒與圖層清單；回傳圖層清單是否不會蓋住其他內容。
+    /// 依目前可視底圖排畫布、筆盒與圖層清單；回傳圖層清單是否不會蓋住其他內容。
     private func arrange() -> Bool {
         guard let screen, let canvas, let dock, let list = layerList, let model else { return false }
         let base = model.canvas
-        let natural = CGSize(width: base.size.width / base.unit, height: base.size.height / base.unit)
+        let visible = model.visibleCanvasRect
+        let natural = CGSize(width: visible.width / base.unit, height: visible.height / base.unit)
         let topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
         let layout = Geometry.stageLayout(
             imageSize: natural, dockSize: dock.fittingSize, screen: screen.frame.size,
@@ -116,6 +145,8 @@ final class EditorController {
             size: LayerPanel.size, avoiding: [layout.image, dock.frame], screen: screen.frame.size, topInset: topInset)
         list.frame = CGRect(
             origin: CGPoint(x: side.frame.minX.rounded(), y: side.frame.minY.rounded()), size: side.frame.size)
+        list.isHidden = !model.showsLayers || model.isCropping
+        if !model.isCropping, panStart == nil { NSCursor.arrow.set() }
         naturalSize = natural
         fitFrame = layout.image
         return side.isClear
@@ -248,8 +279,57 @@ final class EditorController {
         change(model)
     }
 
+    private func selectTool(_ tool: AnnotationTool) {
+        canvas?.finishTextEditing()
+        guard let model else { return }
+        if model.isCropping {
+            model.applyCrop()
+            isQuickCrop = false
+        }
+        model.tool = tool
+    }
+
+    private func toggleCrop() {
+        canvas?.finishTextEditing()
+        guard let model else { return }
+        if model.isCropping {
+            model.applyCrop()
+            isQuickCrop = false
+        } else {
+            model.beginCrop()
+        }
+    }
+
+    private func confirmCrop() {
+        guard let model, model.isCropping else { return }
+        model.applyCrop()
+        if isQuickCrop { commit() }
+    }
+
+    private func cancelCropButton() {
+        guard let model, model.isCropping else { return }
+        if isQuickCrop {
+            discard()
+        } else {
+            model.cancelCrop()
+        }
+    }
+
+    private func paste() {
+        guard let model else { return }
+        if model.isCropping {
+            model.applyCrop()
+            isQuickCrop = false
+        }
+        canvas?.paste()
+    }
+
     private func toggleLayers() {
         guard let model else { return }
+        if model.isCropping {
+            model.applyCrop()
+            isQuickCrop = false
+        }
         model.showsLayers.toggle()
         layerList?.isHidden = !model.showsLayers
     }
@@ -258,13 +338,14 @@ final class EditorController {
     private func commit() {
         guard !isCommitting, let session, let panel else { return }
         canvas?.finishTextEditing()
+        if model?.isCropping == true { model?.applyCrop() }
         guard let history = model?.history else { return }
         isCommitting = true
         let completion = onCommit
         Task {
             defer { isCommitting = false }
             do {
-                try await session.apply(history.items, base: history.base)
+                try await session.apply(history.items, base: history.base, crop: history.crop)
                 // 寫入期間舞台可能已被關閉或換成另一張。
                 guard self.panel === panel else { return }
                 close()
@@ -286,17 +367,24 @@ final class EditorController {
     /// 有未儲存的修改時，第一次 Esc 只提醒。
     private func escape() {
         guard let model, let session else { return }
-        let edits = EditRecipe(layers: model.history.items, base: model.history.base)
-        if edits == EditRecipe(layers: session.recipe.layers, base: session.recipe.base) || edits == escapeArmed {
+        let effectiveCrop = model.isCropping
+            ? model.cropDraft.flatMap { CropGeometry.normalized($0, in: model.canvas.size) }
+            : model.history.crop
+        let edits = EditRecipe(layers: model.history.items, base: model.history.base, crop: effectiveCrop)
+        let saved = EditRecipe(layers: session.recipe.layers, base: session.recipe.base, crop: session.recipe.crop)
+        if edits == saved || edits == escapeArmed {
             discard()
         } else {
             escapeArmed = edits
-            model.status = String(localized: "再按一次 Esc 放棄標註")
+            model.status = model.isCropping
+                ? String(localized: "再按一次 Esc 放棄裁剪")
+                : String(localized: "再按一次 Esc 放棄標註")
         }
     }
 
     private func close() {
         settings = model?.settings ?? settings
+        let resetCursor = panStart != nil || model?.isCropping == true
         panel?.orderOut(nil)
         panel = nil
         canvas = nil
@@ -307,26 +395,38 @@ final class EditorController {
         session = nil
         onCommit = {}
         escapeArmed = nil
-        if panStart != nil { NSCursor.arrow.set() }
+        isQuickCrop = false
+        if resetCursor { NSCursor.arrow.set() }
         panStart = nil
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
-        case kVK_Return, kVK_ANSI_KeypadEnter: commit()
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if model?.isCropping == true {
+                confirmCrop()
+            } else {
+                commit()
+            }
         case kVK_ANSI_S where event.modifierFlags.contains(.option): commit()
+        case kVK_ANSI_C where event.modifierFlags.contains(.option): toggleCrop()
         case let code where event.modifierFlags.contains(.option) && Self.toolKeys.contains(code):
-            canvas?.finishTextEditing()
-            model?.tool = AnnotationTool.pens[Self.toolKeys.firstIndex(of: code)!]
+            selectTool(AnnotationTool.pens[Self.toolKeys.firstIndex(of: code)!])
         case kVK_Escape:
-            // 先回到選取工具並取消選取，再放棄。
-            if model?.tool != .select || model?.selection != nil || model?.selectedGroup != nil {
+            if model?.isCropping == true {
+                if isQuickCrop {
+                    escape()
+                } else {
+                    model?.cancelCrop()
+                }
+            } else if model?.tool != .select || model?.selection != nil || model?.selectedGroup != nil {
+                // 先回到選取工具並取消選取，再放棄。
                 model?.tool = .select
             } else {
                 escape()
             }
         case kVK_Delete, kVK_ForwardDelete:
-            guard model?.selection != nil || model?.selectedGroup != nil else { return false }
+            guard model?.isCropping != true, model?.selection != nil || model?.selectedGroup != nil else { return false }
             model?.removeSelected()
         default: return false
         }
@@ -346,7 +446,7 @@ final class EditorController {
         case ("c", false): commit()
         case ("v", false):
             guard model?.stash != nil else { return false }
-            canvas?.paste()
+            paste()
         case ("z", false): edit { $0.undo() }
         case ("z", true): edit { $0.redo() }
         case ("w", false): discard()
@@ -404,7 +504,8 @@ private final class StagePanel: NSPanel {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.type == .flagsChanged { onFlags(modifiers) }
         if event.type == .keyDown, modifiers == .option,
-           Int(event.keyCode) == kVK_ANSI_S || EditorController.toolKeys.contains(Int(event.keyCode)), onKey(event) {
+           Int(event.keyCode) == kVK_ANSI_S || Int(event.keyCode) == kVK_ANSI_C
+           || EditorController.toolKeys.contains(Int(event.keyCode)), onKey(event) {
             return
         }
         if event.type == .keyDown, !(firstResponder is NSTextView),

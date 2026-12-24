@@ -76,13 +76,14 @@ final class CaptureSession {
         recopy()
     }
 
-    /// 套用標註與底圖並寫入剪貼簿；寫入失敗時保留原本的內容。
-    func apply(_ layers: [AnnotationLayer], base: Backdrop?) async throws {
+    /// 套用標註、底圖與裁剪並寫入剪貼簿；寫入失敗時保留原本的內容。
+    func apply(_ layers: [AnnotationLayer], base: Backdrop?, crop: CGRect?) async throws {
         let previous = recipe
-        // 舊文字可能含新馬賽克要遮蔽的內容。
-        if layers != previous.layers || base != previous.base { recognizedText = nil }
+        // 舊文字可能含新馬賽克要遮蔽或已裁掉的內容。
+        if layers != previous.layers || base != previous.base || crop != previous.crop { recognizedText = nil }
         recipe.layers = layers
         recipe.base = base
+        recipe.crop = crop
         refreshThumbnail()
         do {
             try await copy()
@@ -93,9 +94,9 @@ final class CaptureSession {
         }
     }
 
-    /// 含標註的全解析度結果，供暫存後貼到其他截圖。
+    /// 含標註與裁剪的全解析度結果，供暫存後貼到其他截圖。
     func flattened() async -> Backdrop? {
-        guard let image = await Renderer.annotatedInBackground(base, recipe.layers, unit: unit) else {
+        guard let image = await Renderer.annotatedInBackground(base, recipe.layers, unit: unit, crop: recipe.crop) else {
             report(String(localized: "暫存失敗"))
             return nil
         }
@@ -116,7 +117,7 @@ final class CaptureSession {
         }
     }
 
-    /// 以原始解析度辨識，不受目前的縮放與格式影響；馬賽克先套用。
+    /// 以原始解析度辨識裁剪後範圍，不受目前的縮放與格式影響；馬賽克先套用。
     func recognizeText() {
         guard !isRecognizing else { return }
         isRecognizing = true
@@ -124,12 +125,12 @@ final class CaptureSession {
         recognizedText = nil
         status = SessionStatus(kind: .progress, message: String(localized: "辨識中…"))
         let started = ContinuousClock.now
-        let layers = recipe.layers, base = base, unit = unit
+        let layers = recipe.layers, base = base, unit = unit, crop = recipe.crop
         Task {
             defer { isRecognizing = false }
             do {
                 // 套用失敗就中止，不可退回未遮蔽的原圖。
-                guard let image = Renderer.redacted(base, layers, unit: unit)
+                guard let image = Renderer.redacted(base, layers, unit: unit, crop: crop)
                 else { throw CaptureError.noImage }
                 guard let text = try await clipboard.writeText({ try await TextRecognizer.recognize(image) })
                 else { return }
@@ -151,11 +152,11 @@ final class CaptureSession {
     private func refreshThumbnail() {
         // 先清掉，避免剛加上馬賽克時仍顯示舊的未遮蔽縮圖。
         thumbnail = nil
-        let layers = recipe.layers, base = base, unit = unit
+        let layers = recipe.layers, base = base, unit = unit, crop = recipe.crop
         Task {
             let image = await Renderer.thumbnailInBackground(
-                base, layers, unit: unit, fitting: Self.thumbnailLimit)
-            if layers == recipe.layers, base === self.base { thumbnail = image }
+                base, layers, unit: unit, crop: crop, fitting: Self.thumbnailLimit)
+            if layers == recipe.layers, base === self.base, crop == recipe.crop { thumbnail = image }
         }
     }
 

@@ -8,10 +8,16 @@ public enum Renderer {
     private static let spotlightDim: CGFloat = 0.55
     private static let highlightAlpha: CGFloat = 0.4
 
-    /// 標註 → 縮放。
+    /// 標註 → 裁剪 → 縮放。
     static func render(_ original: CGImage, recipe: EditRecipe, unit: CGFloat) -> CGImage? {
-        guard let source = recipe.layers.isEmpty ? original : annotated(original, recipe.layers, unit: unit)
-        else { return nil }
+        let area = recipe.crop.flatMap { CropGeometry.normalized($0, in: CGSize(width: original.width, height: original.height)) }
+        let source: CGImage?
+        if recipe.layers.isEmpty {
+            source = area.map { original.cropping(to: $0) } ?? original
+        } else {
+            source = annotated(original, recipe.layers, unit: unit, crop: area)
+        }
+        guard let source else { return nil }
 
         // JPEG 沒有透明度，先鋪白底（否則視窗圓角會變黑）。
         let isOpaque = recipe.format == .jpeg
@@ -19,11 +25,18 @@ public enum Renderer {
         return resized(source, by: CGFloat(recipe.scale.rawValue) / 100, isOpaque: isOpaque)
     }
 
-    /// 顯示用縮圖，含標註；不放大。
+    /// 顯示用縮圖，含標註與裁剪；不放大。
     public static func thumbnail(
-        _ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, fitting limit: CGSize
+        _ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, crop: CGRect? = nil, fitting limit: CGSize
     ) -> CGImage? {
-        guard let source = layers.isEmpty ? image : annotated(image, layers, unit: unit) else { return nil }
+        let area = crop.flatMap { CropGeometry.normalized($0, in: CGSize(width: image.width, height: image.height)) }
+        let source: CGImage?
+        if layers.isEmpty {
+            source = area.map { image.cropping(to: $0) } ?? image
+        } else {
+            source = annotated(image, layers, unit: unit, crop: area)
+        }
+        guard let source else { return nil }
         let factor = min(1, limit.width / CGFloat(source.width), limit.height / CGFloat(source.height))
         return factor == 1 ? source : resized(source, by: factor, isOpaque: false)
     }
@@ -45,26 +58,45 @@ public enum Renderer {
         return context.makeImage()
     }
 
-    /// 原始尺寸的標註結果。
-    public static func annotated(_ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat) -> CGImage? {
-        guard let context = bitmap(width: image.width, height: image.height, like: image, alpha: .premultipliedFirst)
+    /// 原始尺寸的標註結果；指定 `crop` 時只輸出該範圍（像素座標，原點左上）。
+    public static func annotated(
+        _ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, crop: CGRect? = nil
+    ) -> CGImage? {
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let area = crop.flatMap { CropGeometry.normalized($0, in: full.size) } ?? full
+        let width = Int(area.width), height = Int(area.height)
+        guard width >= 1, height >= 1,
+              let context = bitmap(width: width, height: height, like: image, alpha: .premultipliedFirst)
         else { return nil }
-        context.translateBy(x: 0, y: CGFloat(image.height))
+        context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
-        drawImage(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), context: context)
+        context.translateBy(x: -area.minX, y: -area.minY)
+        if area == full {
+            drawImage(image, in: full, context: context)
+        } else if let slice = image.cropping(to: area) {
+            drawImage(slice, in: area, context: context)
+        } else {
+            return nil
+        }
         draw(layers, over: image, unit: unit, in: context)
         return context.makeImage()
     }
 
-    /// 只套用可見的馬賽克與貼圖，供 OCR 使用。
-    public static func redacted(_ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat) -> CGImage? {
+    /// 只套用可見的馬賽克、貼圖與裁剪，供 OCR 使用。
+    public static func redacted(
+        _ image: CGImage, _ layers: [AnnotationLayer], unit: CGFloat, crop: CGRect? = nil
+    ) -> CGImage? {
+        let area = crop.flatMap { CropGeometry.normalized($0, in: CGSize(width: image.width, height: image.height)) }
         let kept = layers.filter {
             switch $0.annotation {
             case .mosaic, .image: !$0.isHidden
             default: false
             }
         }
-        return kept.isEmpty ? image : annotated(image, kept, unit: unit)
+        if kept.isEmpty {
+            return area.map { image.cropping(to: $0) } ?? image
+        }
+        return annotated(image, kept, unit: unit, crop: area)
     }
 
     /// 在原點左上的 context 中正向畫出影像。
