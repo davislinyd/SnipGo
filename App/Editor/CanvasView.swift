@@ -52,13 +52,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     init(model: EditorModel) {
         self.model = model
         super.init(frame: .zero)
-        // 在暗場上浮起。
+        // 浮起陰影與外側亮邊改由舞台的 CanvasElevationView 負責，避免覆蓋原圖像素並減少重繪負擔。
         wantsLayer = true
-        let lift = NSShadow()
-        lift.shadowColor = .black.withAlphaComponent(0.6)
-        lift.shadowBlurRadius = 18
-        lift.shadowOffset = NSSize(width: 0, height: -6)
-        shadow = lift
         model.onChange = { [weak self] in
             self?.styleTextField()
             self?.needsDisplay = true

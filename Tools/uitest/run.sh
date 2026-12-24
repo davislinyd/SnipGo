@@ -42,7 +42,7 @@ tests_for() {
         App/Editor/LayerPanel.swift) echo layers groups lock group-move group-shift ;;
         App/Editor/ToolDock.swift|App/Editor/PenView.swift|App/Editor/PixelArt.swift|App/Fonts/*) echo tools text-style stage annotate crop ;;
         App/Editor/StageView.swift) echo stage zoom annotate-full ;;
-        App/Editor/*|*/Annotation.swift|*/AnnotationGeometry.swift|*/CropGeometry.swift|*/Renderer.swift) echo "$EDITOR_TESTS" ;;
+        App/Editor/*|*/Annotation.swift|*/AnnotationGeometry.swift|*/CanvasCornerRadii.swift|*/CropGeometry.swift|*/Renderer.swift) echo "$EDITOR_TESTS" ;;
         */Geometry.swift) echo "$OVERLAY_TESTS $EDITOR_TESTS lifetime" ;;
         App/CaptureCoordinator.swift) echo "$OVERLAY_TESTS $RECORD_TESTS annotate pip crop ocr-edit lifetime shortcuts" ;;
         App/Localizable.xcstrings|App/Assets.xcassets/*|App/Info.plist|App/Log.swift|Config/*|project.yml) echo overlay dial shortcuts ;;

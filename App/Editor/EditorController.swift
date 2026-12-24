@@ -6,6 +6,7 @@ import SwiftUI
 /// 標註舞台。同時只開一個，開啟時取得焦點，結束後交回原本的 App。
 final class EditorController {
     private var panel: StagePanel?
+    private var stage: StageView?
     private var canvas: CanvasView?
     private var layerList: NSView?
     private var dock: NSView?
@@ -24,6 +25,8 @@ final class EditorController {
     private var naturalSize = CGSize.zero
     /// 預設版面的畫布位置，也是縮放下限。
     private var fitFrame = CGRect.zero
+    /// 目前可視底圖四角的透明圓角半徑（影像像素）。
+    private var canvasPixelCornerRadii = CanvasCornerRadii.zero
     private static let maxZoom: CGFloat = 8
     /// ⌥1…⌥9、⌥0 依序切換筆盒中的工具。
     static let toolKeys = [
@@ -90,6 +93,7 @@ final class EditorController {
         panel.onFlags = { [weak model] in model?.showsShortcuts = $0 == .option }
 
         self.panel = panel
+        self.stage = stage
         self.canvas = canvas
         self.dock = dock
         layerList = list
@@ -138,6 +142,7 @@ final class EditorController {
             topInset: topInset)
         canvas.frame = layout.image
         canvas.needsDisplay = true
+        canvasPixelCornerRadii = CanvasCornerRadii.detect(in: base.image, visibleRect: visible, unit: base.unit)
         // 像素畫需落在整數座標上才不會糊。
         dock.frame = CGRect(
             origin: CGPoint(x: layout.dock.minX.rounded(), y: layout.dock.minY.rounded()), size: layout.dock.size)
@@ -149,7 +154,16 @@ final class EditorController {
         if !model.isCropping, panStart == nil { NSCursor.arrow.set() }
         naturalSize = natural
         fitFrame = layout.image
+        syncElevation()
         return side.isClear
+    }
+
+    private func syncElevation() {
+        guard let stage, let canvas, let model else { return }
+        let visible = model.visibleCanvasRect
+        let scale = visible.width > 0 ? canvas.frame.width / visible.width : 1
+        let radii = canvasPixelCornerRadii.scaled(by: scale, clampedTo: canvas.frame.size)
+        stage.updateElevation(frame: canvas.frame, cornerRadii: radii, isCropping: model.isCropping)
     }
 
     /// 截圖所在的螢幕與螢幕內原點；原螢幕已移除時改用游標所在螢幕並置中。
@@ -172,11 +186,11 @@ final class EditorController {
         return NSScreen.underMouse.map { ($0, nil) }
     }
 
-    /// 暗場淡入、筆盒由下浮出；縮放過的影像從原位移到定位。
+    /// 景深暗場淡入、畫布浮起、筆盒由下浮出；縮放過的影像從原位移到定位。
     private func animateEntrance(stage: StageView, canvas: CanvasView, from start: CGRect, dock: NSView, list: NSView) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let image = canvas.frame, resting = dock.frame
-        stage.dim.alphaValue = 0
+        stage.prepareEntrance(from: start, to: image)
         dock.alphaValue = 0
         list.alphaValue = 0
         dock.frame = resting.offsetBy(dx: 0, dy: 28)
@@ -187,15 +201,19 @@ final class EditorController {
             canvas.layerContentsRedrawPolicy = .onSetNeedsDisplay
         }
         NSAnimationContext.runAnimationGroup { context in
+            let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
             context.duration = 0.24
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
-            stage.dim.animator().alphaValue = 1
+            context.timingFunction = timing
+            stage.animateEntrance(duration: 0.24, timingFunction: timing)
             dock.animator().alphaValue = 1
             list.animator().alphaValue = 1
             dock.animator().frame = resting
             canvas.animator().frame = image
-        } completionHandler: {
-            MainActor.assumeIsolated { canvas.needsDisplay = true }
+        } completionHandler: { [weak stage, weak canvas] in
+            MainActor.assumeIsolated {
+                stage?.finishEntrance()
+                canvas?.needsDisplay = true
+            }
         }
     }
 
@@ -213,6 +231,7 @@ final class EditorController {
             Geometry.zoomed(canvas.frame, to: size, around: anchor ?? CGPoint(x: visible.midX, y: visible.midY)),
             in: stage.bounds)
         canvas.needsDisplay = true
+        syncElevation()
         // 狀態會蓋住選項列，只短暫顯示。
         let text = String(localized: "縮放 \(Int((scale * 100).rounded()))%")
         model?.status = text
@@ -240,6 +259,7 @@ final class EditorController {
     private func pan(dx: CGFloat, dy: CGFloat) {
         guard let canvas, let stage = canvas.superview, canvas.frame.size != fitFrame.size else { return }
         canvas.frame = Geometry.clamped(canvas.frame.offsetBy(dx: dx, dy: dy), in: stage.bounds)
+        syncElevation()
     }
 
     /// 空白鍵＋拖曳、中鍵拖曳移動影像。回傳 true 表示事件已處理。
@@ -387,6 +407,7 @@ final class EditorController {
         let resetCursor = panStart != nil || model?.isCropping == true
         panel?.orderOut(nil)
         panel = nil
+        stage = nil
         canvas = nil
         dock = nil
         screen = nil
@@ -396,6 +417,7 @@ final class EditorController {
         onCommit = {}
         escapeArmed = nil
         isQuickCrop = false
+        canvasPixelCornerRadii = .zero
         if resetCursor { NSCursor.arrow.set() }
         panStart = nil
     }
